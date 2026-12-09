@@ -40,6 +40,7 @@ const NAV_LINKS = [
     { label: 'Submit', href: '/submit', icon: 'plus' },
     { label: 'Crowdfunding', href: '/crowdfunding', icon: 'heart', more: true },
     { label: 'Watches', href: '/watches', icon: 'bell', more: true },
+    { label: 'Your deals', href: '/mine', icon: 'list', more: true },
 ];
 
 const hashes = new Map();
