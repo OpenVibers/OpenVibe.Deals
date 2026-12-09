@@ -14,6 +14,20 @@ const { savingOf } = require('../domain/price-trend');
 const { remindLink } = require('./remind');
 
 const pad = (n) => String(n).padStart(2, '0');
+
+/**
+ * The spaces an imported description lost when it was scraped (the owner's screenshot, 12-08: "wear.Soft",
+ * "comfortDropped", "Care100%"): a sentence end glued to the next sentence, a long word glued to the next capitalised
+ * one, a word glued to a number. Brand names with inner capitals (OpenVibe, PlayStation, LinkedIn) keep theirs: the
+ * word before the capital must be four letters or more, and the word after it three or more.
+ */
+function respace(text) {
+    return String(text || '')
+        .replace(/([a-z0-9%)])([.!?])([A-Z][a-z])/g, '$1$2 $3')
+        .replace(/([a-z]{4,})([A-Z][a-z]{2,})/g, '$1 $2')
+        .replace(/([a-z]{3,})(\d)/g, '$1 $2');
+}
+
 function when(ms) {
     if (ms == null) return '';
     const d = new Date(ms);
@@ -285,10 +299,11 @@ ${v.freshness.state === 'stale' ? html`<p class="notice stale-notice">This price
 ${r.expires_at && r.status === 'active' ? html`<p class="meta">Stated end: ${timeEl(r.expires_at)}</p>` : html`<p class="meta">End date: not stated</p>`}
 </section>
 <section class="votes" aria-label="Votes">
-<p><strong>${v.tally.up - v.tally.down > 0 ? '+' : ''}${v.tally.up - v.tally.down}</strong> <span class="meta">(${v.tally.up} hot, ${v.tally.down} cold${v.hotness ? html` · hotness ${v.hotness.hot} (${v.hotness.formula}, computed ${timeEl(v.hotness.computed_at)})` : ''})</span></p>
-${voteForm}
+<div class="vote-row"><p class="vote-score"><strong>${v.tally.up - v.tally.down > 0 ? '+' : ''}${v.tally.up - v.tally.down}</strong> <span class="meta">${v.tally.up} hot, ${v.tally.down} cold</span></p>
+${voteForm}</div>
+${v.hotness ? html`<details class="meta-more"><summary>How the score works</summary><p class="meta">Hotness ${v.hotness.hot}: the votes over the deal's age (formula ${v.hotness.formula}), computed ${timeEl(v.hotness.computed_at)}.</p></details>` : ''}
 </section>
-${r.description ? html`<section class="description">${raw(renderMarkdown(r.description, { rel: 'nofollow ugc noopener' }))}</section>` : ''}
+${r.description ? html`<section class="description">${raw(renderMarkdown(r.text_origin === 'imported' ? respace(r.description) : r.description, { rel: 'nofollow ugc noopener' }))}</section>` : ''}
 ${r.ai_summary ? html`<section class="disclosure"><p><strong>AI-assisted summary</strong>${r.review_state === 'reviewed' ? ' (reviewed by a person)' : ' (not yet reviewed by a person)'}</p><p>${r.ai_summary}</p></section>` : ''}
 ${r.review_state === 'pending' && r.text_origin === 'imported' ? html`<p class="disclosure">This deal was imported from a source and has not been reviewed by a person yet.</p>` : ''}
 <dl class="facts">
@@ -301,7 +316,7 @@ ${r.seller ? html`<dt>Sold by</dt><dd>${urls.sellerPath ? html`<a href="${urls.s
 ${priceChart(v.trend)}
 ${observationTable(v, urls)}
 <h2 id="sources">Sources</h2>
-<ul class="sources">${v.sources.map((s) => html`<li>${s.kind === 'sources_item' ? html`OpenVibe.Sources item <code>${s.ref_id}</code> from <code>${s.source_key || 'a source'}</code>${safeHref(s.url) ? html` — <a href="${safeHref(s.url)}" rel="nofollow noopener">original</a>` : ''}${s.retrieved_at ? html`, retrieved ${timeEl(s.retrieved_at)}` : ''}${s.license_note ? html` · ${s.license_note}` : ''}` : s.kind === 'submission' ? html`Submitted by a member ${timeEl(s.created_at)}` : html`Observations reported by a member`}${s.removed_at ? html` <span class="badge expired">removed: ${s.removed_reason}</span>` : ''}${s.offer_id !== r.id ? html` <span class="meta">(merged listing)</span>` : ''}</li>`)}</ul>
+<ul class="sources">${v.sources.map((s) => html`<li>${s.kind === 'sources_item' ? html`From ${v.store ? (v.store.name || v.store.domain) : 'a store page'}${safeHref(s.url) ? html` (<a href="${safeHref(s.url)}" rel="nofollow noopener">the original page</a>)` : ''}${s.retrieved_at ? html`, read ${timeEl(s.retrieved_at)}` : ''}<details class="meta-more"><summary>Source details</summary><p class="meta">OpenVibe.Sources item <code>${s.ref_id}</code> from <code>${s.source_key || 'a source'}</code>${s.license_note ? html` · ${s.license_note}` : ''}</p></details>` : s.kind === 'submission' ? html`Submitted by a member ${timeEl(s.created_at)}` : html`Observations reported by a member`}${s.removed_at ? html` <span class="badge expired">removed: ${s.removed_reason}</span>` : ''}${s.offer_id !== r.id ? html` <span class="meta">(merged listing)</span>` : ''}</li>`)}</ul>
 ${v.members.length ? html`<h2>Merged listings</h2><ul>${v.members.map((m) => html`<li>${m.title} <span class="meta">(<code>${m.slug}</code>, merged ${timeEl(m.merged_at)})</span></li>`)}</ul>` : ''}
 ${signedIn && r.status !== 'disabled' ? html`<details class="card"><summary>Report what the deal page says now</summary>
 <form method="post" action="${urls.offerPath(r)}/observe">${csrfField(csrf)}
@@ -538,4 +553,4 @@ function message({ heading, text, action }) {
     return html`<h1>${heading}</h1><p>${text}</p>${action ? html`<p><a class="button" href="${action.href}">${action.label}</a></p>` : ''}`;
 }
 
-module.exports = { storesPage, offerList, tabs, offerPage, productPage, submitForm, watchesPage, watchPage, watchGate, searchPage, modPage, storePage, sellerPage, sellersPage, categoryPage, categoriesPage, message, priceText, when, ago };
+module.exports = { respace, storesPage, offerList, tabs, offerPage, productPage, submitForm, watchesPage, watchPage, watchGate, searchPage, modPage, storePage, sellerPage, sellersPage, categoryPage, categoriesPage, message, priceText, when, ago };

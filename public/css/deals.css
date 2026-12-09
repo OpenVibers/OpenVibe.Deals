@@ -106,6 +106,17 @@ table.obs caption, table.compare caption { text-align: left; color: var(--text-m
 @media (forced-colors: active) { .pc-line { stroke: CanvasText; } .pc-end { background: CanvasText; } .pc-low { border-color: CanvasText; } }
 tr.removed { opacity: .6; }
 .vote button[aria-pressed="true"] { outline: 2px solid var(--on-accent, #fff); }
+/* Hot and Cold beside the score, as buttons the size of the page's others (the owner's screenshot, 12-08: tiny white pills
+   off the score line). */
+.vote-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 6px 0; }
+.vote-score { margin: 0; display: flex; align-items: baseline; gap: 8px; }
+.vote-score strong { font-size: 1.4rem; }
+.vote-row form.vote { display: inline-flex; gap: 8px; margin: 0; }
+.vote-row form.vote button { min-height: 40px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--border-light, #2c3d5c); background: transparent; color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
+.vote-row form.vote button:hover { border-color: var(--accent, #3b82f6); }
+.vote-row form.vote button[aria-pressed="true"] { outline: 0; border-color: var(--accent, #3b82f6); background: color-mix(in srgb, var(--accent, #3b82f6) 18%, transparent); }
+details.meta-more { margin: 4px 0 0; }
+details.meta-more summary { cursor: pointer; font-size: .85rem; color: var(--text-muted, #7386a3); }
 .mod form { margin: 10px 0; }
 details.card summary { cursor: pointer; font-weight: 600; }
 code { overflow-wrap: anywhere; }

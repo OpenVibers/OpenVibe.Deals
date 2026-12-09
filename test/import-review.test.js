@@ -32,7 +32,15 @@ const RETAILER = 'https://www.zappos.com';
         assert.strictEqual(offer.review_failed_check, null);
         const json = await t.offerJson(offer.slug);
         assert.strictEqual(json.indexability.indexable, true);
-        assert.notStrictEqual(robotsOf((await t.get(`/d/${offer.slug}`)).text), 'noindex, follow');
+        const page = (await t.get(`/d/${offer.slug}`)).text;
+        assert.notStrictEqual(robotsOf(page), 'noindex, follow');
+        // 12-08 (the owner's screenshot): the source in words, the raw item id folded away; no scoring internals up front
+        assert.match(page, /<li>From [^<]*\(<a href="[^"]+" rel="nofollow noopener">the original page<\/a>\)/);
+        assert.match(page, /<details class="meta-more"><summary>Source details<\/summary><p class="meta">OpenVibe\.Sources item <code>itm_/);
+        assert.ok(!/hotness [0-9.]+ \(hot@1/.test(page), 'the formula is not on the score line');
+        const { respace } = require('../server/render/views');
+        assert.strictEqual(respace('easygoing look.Soft cotton for comfortDropped shoulders. Material & Care100% cotton. OpenVibe on PlayStation, LinkedIn, iPhone.'),
+            'easygoing look. Soft cotton for comfort Dropped shoulders. Material & Care 100% cotton. OpenVibe on PlayStation, LinkedIn, iPhone.');
         const doc = (await t.events('deals.index_document.upserted')).filter((e) => e.payload.id === offer.id).pop().payload;
         assert.strictEqual(doc.indexability.decision, 'index');
     });
