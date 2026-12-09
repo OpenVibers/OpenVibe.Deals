@@ -8,6 +8,14 @@
  * an unknown one says "not stated". Nothing here calls a price "current".
  */
 const { html, raw, renderMarkdown, paginationHtml, breadcrumbsHtml } = require('openvibe-publishing/ssr');
+const ovServe = require('openvibe-shared/serve');
+
+/** Save (plan 10.1): a deal goes to the person's Saved on every OpenVibe site (openvibe-shared ov-save.js). */
+function saveButton(r, shareUrl) {
+    let site = '';
+    try { site = new URL(shareUrl).hostname.replace(/^www\./, ''); } catch { return ''; }
+    return String(html` <button data-ov-save data-site="${site}" data-kind="deal" data-id="${String(r.id)}" data-title="${r.title}" data-url="${shareUrl}" hidden></button><script src="${ovServe.url('ov-save.js')}" defer></script>`);
+}
 const kit = require('openvibe-shared/kit');
 const { AVAILABILITY_LABEL, CONDITIONS, AVAILABILITY } = require('../domain/values');
 const { savingOf } = require('../domain/price-trend');
@@ -295,7 +303,7 @@ ${r.status === 'expired' ? html`<p class="notice">This deal expired${r.expired_a
 <section class="latest" aria-label="Latest observation">
 ${latestLine(v)}
 ${v.freshness.state === 'stale' ? html`<p class="notice stale-notice">This price was last observed ${timeEl(v.latest.observed_at)}. Deals shows it as history, not as the price now. If you see the deal, report what the page says below.</p>` : ''}
-<p class="deal-actions"><a class="button" href="${safeHref(r.url)}" rel="nofollow noopener ugc">Go to the deal at ${v.store ? v.store.name || v.store.domain : 'the store'}</a>${raw(kit.share({ title: r.title, url: shareUrl, text: shareText || '' }))}${remind ? raw(remind) : ''}</p>
+<p class="deal-actions"><a class="button" href="${safeHref(r.url)}" rel="nofollow noopener ugc">Go to the deal at ${v.store ? v.store.name || v.store.domain : 'the store'}</a>${raw(kit.share({ title: r.title, url: shareUrl, text: shareText || '' }))}${raw(saveButton(r, shareUrl))}${remind ? raw(remind) : ''}</p>
 ${r.expires_at && r.status === 'active' ? html`<p class="meta">Stated end: ${timeEl(r.expires_at)}</p>` : html`<p class="meta">End date: not stated</p>`}
 </section>
 <section class="votes" aria-label="Votes">
