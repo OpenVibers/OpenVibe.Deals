@@ -191,11 +191,12 @@ ${attributionLine(v.attribution)}
 <div class="deal-side">${sparkline(v.trend)}${voteLine(v, href)}</div></li>`;
 }
 
-function offerList({ heading, intro, views, pager, urls, tabs, empty, lead }) {
+function offerList({ heading, intro, explain, views, pager, urls, tabs, empty, lead }) {
     // Under the showcase the list's heading is an h2 above the sort tabs, so #deals lands on both.
     return html`${lead ? html`${raw(lead)}<h2 id="deals">${heading}</h2>` : ''}${tabs ? raw(tabs) : ''}
 ${lead ? '' : html`<h1>${heading}</h1>`}
 ${intro ? html`<p class="lede">${intro}</p>` : ''}
+${explain ? html`<details class="dl-how"><summary>How the order is worked out</summary><p>${explain}</p></details>` : ''}
 ${views.length ? html`<ol class="deal-list">${views.map((v) => offerCard(v, urls))}</ol>` : html`<p class="empty">${empty || 'Nothing here yet.'}</p>`}
 ${raw(pager ? paginationHtml(pager) : '')}`;
 }

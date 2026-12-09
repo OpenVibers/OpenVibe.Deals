@@ -21,6 +21,9 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     const warm = await t.get('/hot');
     assert.strictEqual(warm.status, 200);
     assert.ok(warm.text.includes('Hot cached one'));
+    // UI note #192 (12-08): the intro says it in words; the formula's name and working are in a fold under it.
+    assert.ok(warm.text.includes('<p class="lede">Ranked by community votes, newer votes counting more.') && !/<p class="lede">[^<]*hot@1/.test(warm.text), 'no formula name in the intro');
+    assert.match(warm.text, /<details class="dl-how"><summary>How the order is worked out<\/summary><p>[^<]*hot@1/);
     assert.match(warm.headers.get('cache-control'), /public, max-age=60/);
 
     await check('a /hot read inside the window reuses the build, byte for byte', async () => {
