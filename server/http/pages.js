@@ -605,6 +605,10 @@ function createPages(ctx) {
         send(req, res, status, { title: 'Watches', decision: pageDecision('/watches', { indexable: false }), head: SHARE_HEAD, body: views.watchesPage({ csrf: csrf(req), watches: list, error, notice, urls, values: watchValues(req.query), defaultAudience }) });
     }
 
+    router.get('/mine', wrap(async (req, res) => {
+        if (!signedIn(req)) return send(req, res, 200, { title: 'Your deals', decision: pageDecision('/mine', { indexable: false }), body: views.message({ heading: 'Your deals', text: 'Sign in to see the deals you submitted.', action: { href: '/auth/login?next=%2Fmine', label: 'Sign in' } }) });
+        send(req, res, 200, { title: 'Your deals', decision: pageDecision('/mine', { indexable: false }), body: views.mineList({ list: await offers.mine(req.viewer.subject) }) });
+    }));
     router.get('/watches', wrap(async (req, res) => {
         if (!signedIn(req)) return send(req, res, 200, { title: 'Watches', decision: pageDecision('/watches', { indexable: false }), body: views.message({ heading: 'Watches', text: 'Sign in to watch keywords, products and prices, and to save searches.', action: { href: '/auth/login?next=%2Fwatches', label: 'Sign in' } }) });
         await watchesPage(req, res);

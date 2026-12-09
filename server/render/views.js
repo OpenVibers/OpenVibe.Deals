@@ -556,9 +556,20 @@ function categoriesPage({ categories }) {
 ${categories.length ? html`<ul class="seller-list">${categories.map((x) => html`<li><a href="/c/${x.slug}">${x.category}</a> <span class="meta">${x.count} deal${x.count === 1 ? '' : 's'}</span></li>`)}</ul>` : html`<p class="empty">No deal has a category yet.</p>`}`;
 }
 
+/** /mine: the deals you submitted (UI note #256, 12-08: after Submit there was no place to find your own). */
+function mineList({ list }) {
+    const STATE = { active: '', expired: 'expired', disabled: 'taken down by a moderator', merged: 'merged into another post' };
+    const day = (ms) => { try { return new Date(ms).toISOString().slice(0, 10); } catch { return ''; } };
+    return html`<section class="dl-mine"><h1>Your deals</h1>
+${list.length ? html`<p class="lede">Every deal you submitted, the newest first. Open one to see or edit it.</p>
+<ul class="dl-mine-list">${list.map((d) => html`<li><a href="/d/${encodeURIComponent(d.slug)}">${d.title}</a> <time datetime="${new Date(d.at).toISOString()}">${day(d.at)}</time>${STATE[d.state] ? html` <span class="dl-tag">${STATE[d.state]}</span>` : ''}</li>`)}</ul>`
+        : html`<p class="lede">You have not submitted a deal yet.</p><p><a class="button" href="/submit">Submit a deal</a></p>`}
+</section>`;
+}
+
 function message({ heading, text, action }) {
     // The next step is a button, not a bare link (a signed-out /submit or /watches offered "Sign in" as text; 2026-11-01).
     return html`<h1>${heading}</h1><p>${text}</p>${action ? html`<p><a class="button" href="${action.href}">${action.label}</a></p>` : ''}`;
 }
 
-module.exports = { respace, storesPage, offerList, tabs, offerPage, productPage, submitForm, watchesPage, watchPage, watchGate, searchPage, modPage, storePage, sellerPage, sellersPage, categoryPage, categoriesPage, message, priceText, when, ago };
+module.exports = { respace, storesPage, offerList, tabs, offerPage, productPage, submitForm, watchesPage, watchPage, watchGate, searchPage, modPage, storePage, sellerPage, sellersPage, categoryPage, categoriesPage, message, mineList, priceText, when, ago };

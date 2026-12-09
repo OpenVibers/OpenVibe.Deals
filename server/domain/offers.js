@@ -36,6 +36,8 @@ function createOffers(deps) {
     const { config, store, reads, catalog, publication, indexing, hotness, watches, limits, access, community = null, outbox = null } = deps;
     const { db } = store;
     const q = {
+        // Your deals (UI note #256): what one person submitted, newest first, whatever became of each.
+        bySubmitter: db.prepare('SELECT id, slug, title, status, merged_into, created_at FROM deal_offers WHERE submitted_by = ? ORDER BY created_at DESC LIMIT ?'),
         byUrl: db.prepare("SELECT * FROM deal_offers WHERE url_norm = ? AND status <> 'disabled' ORDER BY created_at LIMIT 1"),
         insertOffer: db.prepare(`INSERT INTO deal_offers (id, slug, title, description, url, url_norm, store_id, product_id, category, origin, submitted_by,
                                      text_origin, review_state, ai_summary, status, expires_at, seller, created_at, updated_at)
@@ -459,8 +461,17 @@ function createOffers(deps) {
         return await q.logFor.all(ids, ids);
     }
 
+    /** The deals one person submitted (Your deals, /mine): newest first, each with what became of it. */
+    async function mine(subject, { limit = 200 } = {}) {
+        if (!subject) return [];
+        return (await q.bySubmitter.all(String(subject), limit)).map((r) => ({
+            id: r.id, slug: r.slug, title: r.title, at: Number(r.created_at),
+            state: r.merged_into ? 'merged' : r.status,   // active, expired, disabled, merged
+        }));
+    }
+
     return {
-        submit, createImported, update, observe, expire, expireDue, disable, enable, review, merge, unmerge,
+        mine, submit, createImported, update, observe, expire, expireDue, disable, enable, review, merge, unmerge,
         recordObservation, ensureSource, parseObservation, findByUrl, moderationLog, logAction, actorOf,
     };
 }
