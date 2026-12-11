@@ -189,7 +189,7 @@ async function createApp(opts = {}) {
                 // openvibe.events: release notifications (release-watch's EventSource, openvibe-shared 1.17).
                 // The navbar's Messages count asks Chat (openvibe-shared 4.130.0).
                 connectSrc: ["'self'", 'https://openvibe.chat', 'https://openvibe.network', 'https://openvibe.events', 'https://cloudflareinsights.com'],
-                frameSrc: ["'self'", 'https://openvibe.network'],
+                frameSrc: ["'self'", 'https://openvibe.network', 'https://openvibe.chat'],
                 frameAncestors: ["'self'"],
                 objectSrc: ["'none'"],
                 baseUri: ["'self'"],
