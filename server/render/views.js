@@ -409,31 +409,35 @@ function watchesPage({ csrf, watches, error, notice, urls, values = {}, defaultA
     const audienceText = { private: 'Only me', people: 'Specific people', link: 'Anyone with the link', public: 'Everyone' };
     const defaultOptions = ['private', 'people', 'link']
         .map((a) => html`<option value="${a}"${a === defaultAudience ? raw(' selected') : ''}>${audienceText[a]}</option>`);
-    return html`<h1>Watches and saved searches</h1>
-<p class="lede">A watch tells you once when a new observation matches it (at most one notification per observation). A saved search never notifies. Notifications are delivered by the OpenVibe network; Deals never emails.</p>
-${error ? html`<p class="notice error" role="alert">${error}</p>` : ''}
-${notice ? html`<p class="notice" role="status">${notice}</p>` : ''}
-<section class="card" aria-labelledby="new-watch-h">
-<h2 id="new-watch-h">New watches</h2>
-<form method="post" action="/watches/defaults" class="inline">${csrfField(csrf)}
-<label>Who can open a new watch <select name="audience">${defaultOptions}</select></label>
-<label><input type="checkbox" name="apply_all" value="1"> Apply to all my existing watches</label>
-<button type="submit">Save</button></form>
-<p class="muted">A watch's Share button changes just that one. Your watches are never listed; a shared watch is readable only by whoever holds the link or the people you add.</p></section>
-${watches.length ? html`<ul class="watches">${watches.map((w) => html`<li><strong><a href="/watches/${w.id}">${w.kind === 'search' ? 'Saved search' : w.kind === 'price_below' ? 'Price below' : w.kind === 'product' ? 'Product' : 'Keywords'}</a></strong>:
+    // 12-12 (UI note #644, Codex at 390 px: the privacy defaults filled the first screen and the Add form began below the
+    // fold): what people come for first (Add), then their watches, then who can open new ones, folded.
+    const listed = watches.length ? html`<ul class="watches">${watches.map((w) => html`<li><strong><a href="/watches/${w.id}">${w.kind === 'search' ? 'Saved search' : w.kind === 'price_below' ? 'Price below' : w.kind === 'product' ? 'Product' : 'Keywords'}</a></strong>:
 ${w.query ? html` “${w.query}”` : ''}${w.product ? html` <a href="${w.product.url}">${w.product.name}</a>` : ''}${w.max_price ? html` under ${w.max_price} ${w.currency}` : ''}
 ${w.kind === 'search' ? html` · <a href="/search?q=${encodeURIComponent(w.query)}">run</a>` : html` · ${w.notifications} notifications`}
 <button type="button" class="btn btn-quiet" data-ov-share-sheet data-kind="watch" data-id="${w.id}" data-title="${w.kind === 'search' ? 'Saved search' : 'Watch'}">Share</button>
-<form class="inline" method="post" action="/watches/${w.id}/delete">${csrfField(csrf)}<button type="submit">Delete</button></form></li>`)}</ul>` : html`<p class="empty">No watches yet.</p>`}
-<form method="post" action="/watches" class="card">${csrfField(csrf)}
-<h2>${values.query ? html`Alert me about “${values.query}”` : 'Add'}</h2>
+<form class="inline" method="post" action="/watches/${w.id}/delete">${csrfField(csrf)}<button type="submit">Delete</button></form></li>`)}</ul>` : html`<p class="empty">No watches yet: add one above.</p>`;
+    return html`<h1>Watches and saved searches</h1>
+<p class="lede">A watch tells you once when a new deal matches it. A saved search keeps the search, with no alerts.</p>
+${error ? html`<p class="notice error" role="alert">${error}</p>` : ''}
+${notice ? html`<p class="notice" role="status">${notice}</p>` : ''}
+<form method="post" action="/watches" class="card" aria-labelledby="add-watch-h">${csrfField(csrf)}
+<h2 id="add-watch-h">${values.query ? html`Alert me about “${values.query}”` : 'Add a watch'}</h2>
 <label for="w-kind">Kind</label><select id="w-kind" name="kind">${kindOpt('keyword', 'Keywords (notify)')}${kindOpt('price_below', 'Price below (notify)')}${kindOpt('product', 'Product (notify)')}${kindOpt('search', 'Saved search (no notifications)')}</select>
 <label for="w-q">Keywords</label><input id="w-q" name="query" maxlength="200" value="${values.query || ''}">
 <label for="w-p">Product (slug, for product and price watches)</label><input id="w-p" name="product">
 <label for="w-max">Price below</label><input id="w-max" name="max_price" inputmode="decimal">
 <label for="w-cur">Currency</label><input id="w-cur" name="currency" maxlength="3" placeholder="USD">
 <button type="submit">Save</button>
-</form>`;
+</form>
+<section aria-labelledby="your-watches-h"><h2 id="your-watches-h">Your watches</h2>
+${listed}</section>
+<details class="card watch-defaults"><summary><h2 id="new-watch-h">Who can open a new watch: ${audienceText[defaultAudience] || 'Only me'}</h2></summary>
+<form method="post" action="/watches/defaults" class="inline">${csrfField(csrf)}
+<label>Who can open a new watch <select name="audience">${defaultOptions}</select></label>
+<label><input type="checkbox" name="apply_all" value="1"> Apply to all my existing watches</label>
+<button type="submit">Save</button></form>
+<p class="muted">A watch's Share button changes just that one. Your watches are never listed; a shared watch is readable only by whoever holds the link or the people you add.</p></details>
+<p class="muted">Alerts come through your OpenVibe notifications; Deals never emails.</p>`;
 }
 
 // ── One watch (its owner's, or a shared one) ────────────────────────────────

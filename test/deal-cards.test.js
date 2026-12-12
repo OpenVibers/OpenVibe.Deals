@@ -85,7 +85,7 @@ const ratio = (a, b) => {
         assert.match(r.text, /<a href="https:\/\/shop\.example" rel="nofollow noopener">shop\.example<\/a> · 2 active deals · prices seen \d+ times? in 24 hours/);
         assert.match(r.text, /<a class="dl-alert" href="\/watches\?kind=keyword&amp;query=shop\.example">Alert me about deals here<\/a>/);
         const w = await t.get('/watches?kind=keyword&query=shop.example', { as: alice });
-        assert.match(w.text, /<h2>Alert me about “shop\.example”<\/h2>/);
+        assert.match(w.text, /<h2 id="add-watch-h">Alert me about “shop\.example”<\/h2>/);
         assert.match(w.text, /<option value="keyword" selected>/);
         assert.match(w.text, /<input id="w-q" name="query" maxlength="200" value="shop\.example">/);
         const odd = await t.get('/watches?kind=evil&query=%3Cb%3Ex%3C%2Fb%3E', { as: alice });

@@ -119,6 +119,9 @@ details.meta-more { margin: 4px 0 0; }
 details.meta-more summary { cursor: pointer; font-size: .85rem; color: var(--text-muted, #7386a3); }
 .mod form { margin: 10px 0; }
 details.card summary { cursor: pointer; font-weight: 600; }
+/* The watches page (12-12, UI note #644): who can open a new watch is folded under the list, its heading the summary. */
+.watch-defaults > summary h2 { display: inline; margin: 0; font-size: 1rem; }
+.watch-defaults[open] > summary { margin-bottom: 10px; }
 code { overflow-wrap: anywhere; }
 @media (max-width: 600px) { .tabs form.search { margin-left: 0; width: 100%; } .tabs form.search input { width: 100%; } .deal-item .score { min-width: 36px; } }
 
