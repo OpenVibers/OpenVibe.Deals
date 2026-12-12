@@ -65,6 +65,10 @@ const views = require('../server/render/views');
             assert.ok(mine.text.includes('data-ov-share-sheet') && mine.text.includes('data-kind="watch"'));
             assert.ok(mine.text.includes('ov-share.js'));
             assert.ok(mine.text.includes('Who can open a new watch'));
+            // UI note #644 (12-12): Add first, then the watches, then who can open new ones, folded.
+            const at = (s) => mine.text.indexOf(s);
+            assert.ok(at('id="add-watch-h"') > 0 && at('id="add-watch-h"') < at('id="your-watches-h"') && at('id="your-watches-h"') < at('class="card watch-defaults"'), 'Add, the list, then the defaults');
+            assert.ok(/<details class="card watch-defaults">/.test(mine.text), 'the defaults are folded');
             const own = await t.get(`/watches/${id}`, { as: kim });
             assert.strictEqual(own.status, 200, own.text);
             assert.ok(own.text.includes('zappos shoes'));
