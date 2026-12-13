@@ -8,11 +8,14 @@
  * shown as "comments are unavailable", never as an empty or invented thread. A merged offer keeps
  * its own thread; the canonical offer's page shows it under "discussion from merged listings".
  *
- * Calls with Deals' service token (audience openvibe.community):
+ * Calls go through openvibe-sdk/community (12-13, plan 10r(b): every site's comment threads through the one shared
+ * client), with Deals' service token (audience openvibe.community):
  *   community.comment.write     resolve a thread; comment as the signed-in member (X-OV-Subject)
  *   community.comment.moderate  (optional) hide the thread of an offer moderators disabled
  */
-const { serviceAuth, http } = require('openvibe-contracts');
+const { serviceAuth } = require('openvibe-contracts');
+const { createClient } = require('openvibe-sdk/core');
+const { createCommunityClient } = require('openvibe-sdk/community');
 const { createDiscussionClient } = require('openvibe-publishing/discussion');
 
 function createCommunity({ store, config, fetchImpl = globalThis.fetch }) {
@@ -28,21 +31,25 @@ function createCommunity({ store, config, fetchImpl = globalThis.fetch }) {
 
     const refFor = (offer, label) => ({ service: 'deals', type: 'offer', id: offer.id, ...(label ? { label: String(label).slice(0, 200) } : {}) });
 
-    async function call(method, path, { tokens, subject, body, ctx, timeoutMs = 4000 } = {}) {
-        const headers = { Accept: 'application/json', ...(ctx ? http.outboundHeaders(ctx) : {}) };
-        if (tokens) Object.assign(headers, await tokens.authHeaders());
-        if (subject) headers['X-OV-Subject'] = subject;
-        if (body) headers['Content-Type'] = 'application/json';
-        const res = await fetchImpl(`${base}${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(timeoutMs) });
-        const data = await res.json().catch(() => null);
-        if (res.status === 401 && tokens && tokens.invalidate) tokens.invalidate();
-        if (!res.ok) {
-            const err = new Error((data && (data.detail || data.error)) || `Community answered ${res.status}`);
-            err.status = res.status;
-            err.code = data && data.code;
+    // The SDK's Community client: anonymous (public reads), as Deals for its members (write), as a moderator.
+    const sdk = (tokens) => createCommunityClient(createClient({
+        baseUrls: { community: base }, autoDiscover: false, retries: 0, timeoutMs: 4000, fetch: fetchImpl,
+        getToken: tokens ? async () => String((await tokens.authHeaders()).Authorization || '').replace(/^Bearer\s+/i, '') || null : async () => null,
+        ...(tokens && tokens.invalidate ? { invalidateToken: () => tokens.invalidate() } : {}),
+    }));
+    const anon = enabled ? sdk(null) : null;
+    const writer = writeTokens ? sdk(writeTokens) : null;
+    const moderator = modTokens ? sdk(modTokens) : null;
+    /** An SDK failure as Deals' callers read it: status, code and Community's own words. */
+    async function call(fn) {
+        try { return await fn(); }
+        catch (e) {
+            const err = new Error((e && (e.detail || e.message)) || 'Community did not answer');
+            err.status = Number(e && e.status) || 503;
+            const code = (e && e.problem && e.problem.code) || (e && e.code);
+            err.code = code && !/^(http\.\d+|sdk\.|network)/.test(String(code)) ? code : undefined;
             throw err;
         }
-        return data;
     }
 
     return {
@@ -63,16 +70,14 @@ function createCommunity({ store, config, fetchImpl = globalThis.fetch }) {
 
         /** { thread, comments, next_cursor } read as an anonymous visitor (public data only). */
         async readThread(threadId, { after, ctx } = {}) {
-            const qs = after ? `?after=${encodeURIComponent(after)}` : '';
-            return await call('GET', `/api/v1/comments/threads/${encodeURIComponent(threadId)}${qs}`, { ctx });
+            if (!anon) { const e = new Error('comments are not configured'); e.status = 503; throw e; }
+            return await call(() => anon.comments.get(threadId, after ? { after } : {}));
         },
 
         /** Comment as the signed-in member. */
         async comment(threadId, subject, { message, parentId } = {}, ctx) {
             if (!writeTokens) { const e = new Error('comments are not configured'); e.status = 503; throw e; }
-            return await call('POST', `/api/v1/comments/threads/${encodeURIComponent(threadId)}/comments`, {
-                tokens: writeTokens, subject, body: { message, ...(parentId ? { parent_id: parentId } : {}) }, ctx,
-            });
+            return await call(() => writer.comments.create(threadId, { message, ...(parentId ? { parent_id: parentId } : {}) }, subject ? { actingSubject: subject } : {}));
         },
 
         /**
@@ -80,9 +85,9 @@ function createCommunity({ store, config, fetchImpl = globalThis.fetch }) {
          */
         async setThreadVisibility(offer, visibility, ctx) {
             const known = await store.discussion.get(offer.id);
-            if (!known || !modTokens) return false;
+            if (!known || !moderator) return false;
             try {
-                await call('PUT', `/api/v1/comments/threads/${encodeURIComponent(known.threadId)}/visibility`, { tokens: modTokens, body: { visibility }, ctx });
+                await call(() => moderator.comments.visibility(known.threadId, visibility));
                 return true;
             } catch (err) {
                 console.warn(`[Deals] could not set the comment thread of ${offer.id} to ${visibility}: ${err.message}`);
