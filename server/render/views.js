@@ -20,6 +20,7 @@ const kit = require('openvibe-shared/kit');
 const { AVAILABILITY_LABEL, CONDITIONS, AVAILABILITY } = require('../domain/values');
 const { savingOf } = require('../domain/price-trend');
 const { remindLink } = require('./remind');
+const { respace } = require('../domain/respace');
 
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -29,12 +30,6 @@ const pad = (n) => String(n).padStart(2, '0');
  * one, a word glued to a number. Brand names with inner capitals (OpenVibe, PlayStation, LinkedIn) keep theirs: the
  * word before the capital must be four letters or more, and the word after it three or more.
  */
-function respace(text) {
-    return String(text || '')
-        .replace(/([a-z0-9%)])([.!?])([A-Z][a-z])/g, '$1$2 $3')
-        .replace(/([a-z]{4,})([A-Z][a-z]{2,})/g, '$1 $2')
-        .replace(/([a-z]{3,})(\d)/g, '$1 $2');
-}
 
 function when(ms) {
     if (ms == null) return '';

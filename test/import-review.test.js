@@ -41,6 +41,18 @@ const RETAILER = 'https://www.zappos.com';
         const { respace } = require('../server/render/views');
         assert.strictEqual(respace('easygoing look.Soft cotton for comfortDropped shoulders. Material & Care100% cotton. OpenVibe on PlayStation, LinkedIn, iPhone.'),
             'easygoing look. Soft cotton for comfort Dropped shoulders. Material & Care 100% cotton. OpenVibe on PlayStation, LinkedIn, iPhone.');
+        // UI note #754 (12-13): chained joins and three-letter words, names kept whole.
+        assert.strictEqual(respace('pairs with any fitEveryday tee wearMaterial & Care100% cottonImportedSize & FitRelaxed fit. On YouTube, WordPress, JavaScript, McDonald.'),
+            'pairs with any fit Everyday tee wear Material & Care 100% cotton Imported Size & Fit Relaxed fit. On YouTube, WordPress, JavaScript, McDonald.');
+        // The structured data search engines read says the same words as the page (12-13, note #754).
+        t.sources.put(item({ summary: 'Soft cotton for all-day comfortDropped shoulders and a relaxed fitEveryday.' }));
+        await t.ctx.importer.pull();
+        const spaced = await byUrl(`${RETAILER}/p/${n}`);
+        assert.ok(spaced && /comfortDropped/.test(spaced.description || ''), `the import keeps the source's text as it came: ${spaced && spaced.description}`);
+        {
+            const ld = /<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec((await t.get(`/d/${spaced.slug}`)).text);
+            assert.ok(ld && /comfort Dropped shoulders and a relaxed fit Everyday/.test(ld[1]), `the JSON-LD description is spaced: ${ld && ld[1].slice(0, 300)}`);
+        }
         const doc = (await t.events('deals.index_document.upserted')).filter((e) => e.payload.id === offer.id).pop().payload;
         assert.strictEqual(doc.indexability.decision, 'index');
     });
