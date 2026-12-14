@@ -33,6 +33,9 @@ input[type=checkbox] { width: auto; }
 textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 15px; }
 button, .button { display: inline-block; margin-top: 10px; font: inherit; font-weight: 600; background: var(--accent-strong, var(--accent, #3472d8)); color: var(--on-accent-strong, var(--on-accent, #fff)); border: 0; border-radius: 6px; padding: 8px 16px; cursor: pointer; text-decoration: none; }
 button.danger { background: var(--danger, #ef4444); }
+/* 12-13 (Codex's UI note #768, Submit at 390 px): the Condition and Availability pickers and Submit deal were 42 px beside
+   44 px fields. On a touch screen every button is at least the fields' height. */
+@media (pointer: coarse) { button, .button { min-height: 44px; } }
 form.inline { display: inline; }
 form.inline button { margin: 0 0 0 8px; padding: 2px 10px; font-size: .85rem; }
 .actions form { margin: 10px 0; }
