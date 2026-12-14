@@ -41,6 +41,9 @@ const RETAILER = 'https://www.zappos.com';
         const { respace } = require('../server/render/views');
         assert.strictEqual(respace('easygoing look.Soft cotton for comfortDropped shoulders. Material & Care100% cotton. OpenVibe on PlayStation, LinkedIn, iPhone.'),
             'easygoing look. Soft cotton for comfort Dropped shoulders. Material & Care 100% cotton. OpenVibe on PlayStation, LinkedIn, iPhone.');
+        // UI note #754 (12-13): chained joins and three-letter words, names kept whole.
+        assert.strictEqual(respace('pairs with any fitEveryday tee wearMaterial & Care100% cottonImportedSize & FitRelaxed fit. On YouTube, WordPress, JavaScript, McDonald.'),
+            'pairs with any fit Everyday tee wear Material & Care 100% cotton Imported Size & Fit Relaxed fit. On YouTube, WordPress, JavaScript, McDonald.');
         const doc = (await t.events('deals.index_document.upserted')).filter((e) => e.payload.id === offer.id).pop().payload;
         assert.strictEqual(doc.indexability.decision, 'index');
     });
