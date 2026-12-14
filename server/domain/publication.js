@@ -22,6 +22,9 @@ const seo = require('openvibe-publishing/seo');
 const { iso, pictureUrl } = require('./values');
 const { attributionOf, hidesFromExtension } = require('./source-policy');
 const { priceTrend, listPriceFields } = require('./price-trend');
+const { respace } = require('./respace');
+/** Imported text with its joined words spaced, as the page shows it. */
+const readable = (r, text) => (text && r && r.text_origin === 'imported' ? respace(text) : text);
 
 function createPublication({ config, store, reads, catalog }) {
     const abs = (p) => seo.canonicalUrl(config.baseUrl, p);
@@ -250,7 +253,7 @@ function createPublication({ config, store, reads, catalog }) {
     function offerJsonLd(v) {
         return seo.compact({
             '@context': 'https://schema.org', '@type': 'Product', name: v.root.title, url: abs(offerPath(v.root)),
-            description: v.root.description || undefined,
+            description: readable(v.root, v.root.description) || undefined,
             offers: [offerLd(v)],
         });
     }
@@ -311,7 +314,7 @@ function createPublication({ config, store, reads, catalog }) {
             lastmod: latest ? Math.max(latest.observed_at, root.updated_at) : root.updated_at,
             decision: decideOffer(root, latest, now),
             title: root.title,
-            text: [brief(root.description), price, s ? `at ${s.name || s.domain}` : ''].filter(Boolean).join(' '),
+            text: [brief(readable(root, root.description)), price, s ? `at ${s.name || s.domain}` : ''].filter(Boolean).join(' '),
         };
     }
 
