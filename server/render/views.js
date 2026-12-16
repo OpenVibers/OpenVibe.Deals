@@ -49,9 +49,18 @@ function ago(ms, now) {
 const safeHref = (u) => (typeof u === 'string' && /^https?:\/\//i.test(u) ? u : null);
 const timeEl = (ms) => (ms == null ? '' : html`<time datetime="${new Date(ms).toISOString()}">${when(ms)}</time>`);
 
+/**
+ * A collection's starting price keeps its "From" (12-16, UI note #1346: Amazon's Holiday Sale card said "From $22" in its
+ * title and "22.00 USD" as its price, which reads as one item's fixed price). Only when the title's own number is the price.
+ */
+function startsFrom(o) {
+    const m = /\b(?:from|starting at|as low as)\s*(?:[$€£]|USD|EUR|GBP)?\s*([\d.,]+)/i.exec(String((o && o.title) || ''));
+    return !!m && Number(m[1].replace(/,/g, '')) === Number(o.price);
+}
 function priceText(o) {
     if (!o || o.price == null) return 'Price not stated';
-    return o.currency ? `${o.price} ${o.currency}` : `${o.price} (currency not stated)`;
+    const from = startsFrom(o) ? 'From ' : '';
+    return o.currency ? `${from}${o.price} ${o.currency}` : `${from}${o.price} (currency not stated)`;
 }
 function shippingText(o) {
     if (!o) return '';
@@ -573,4 +582,4 @@ function message({ heading, text, action }) {
     return html`<h1>${heading}</h1><p>${text}</p>${action ? html`<p><a class="button" href="${action.href}">${action.label}</a></p>` : ''}`;
 }
 
-module.exports = { respace, storesPage, offerList, tabs, offerPage, productPage, submitForm, watchesPage, watchPage, watchGate, searchPage, modPage, storePage, sellerPage, sellersPage, categoryPage, categoriesPage, message, mineList, priceText, when, ago };
+module.exports = { priceText, respace, storesPage, offerList, tabs, offerPage, productPage, submitForm, watchesPage, watchPage, watchGate, searchPage, modPage, storePage, sellerPage, sellersPage, categoryPage, categoriesPage, message, mineList, priceText, when, ago };
