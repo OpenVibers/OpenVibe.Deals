@@ -14,5 +14,7 @@ assert.strictEqual(priceText({ price: '22.00', currency: 'USD' }, 'Amazon Holida
 // A price that is the spend a deal needs (UI note #1388).
 assert.strictEqual(priceText({ price: '20.00', currency: 'USD' }, 'Spend $20 on Grocery Items, get $10 off $20'), 'Spend 20.00 USD');
 assert.strictEqual(priceText({ price: '50.00', currency: 'USD' }, '$15 off $50 at the pantry shop'), 'Spend 50.00 USD');
-assert.strictEqual(priceText({ price: '10.00', currency: 'USD' }, 'Spend $20 on Grocery Items, get $10 off $20'), '10.00 USD', 'another amount is a price');
+// The $10 in "get $10 off $20" is the discount, said as the title says it (12-16, UI note #1480; it read "10.00 USD").
+assert.strictEqual(priceText({ price: '10.00', currency: 'USD' }, 'Spend $20 on Grocery Items, get $10 off $20'), '$10 off', 'the amount off');
+assert.strictEqual(priceText({ price: '12.00', currency: 'USD' }, 'Spend $20 on Grocery Items, get $10 off $20'), '12.00 USD', 'another amount is a price');
 console.log('price-from: a starting price says From; any other price is plain');
