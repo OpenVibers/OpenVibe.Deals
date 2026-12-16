@@ -53,14 +53,24 @@ const timeEl = (ms) => (ms == null ? '' : html`<time datetime="${new Date(ms).to
  * A collection's starting price keeps its "From" (12-16, UI note #1346: Amazon's Holiday Sale card said "From $22" in its
  * title and "22.00 USD" as its price, which reads as one item's fixed price). Only when the title's own number is the price.
  */
-function startsFrom(o) {
-    const m = /\b(?:from|starting at|as low as)\s*(?:[$€£]|USD|EUR|GBP)?\s*([\d.,]+)/i.exec(String((o && o.title) || ''));
+function startsFrom(o, title) {
+    const m = /\b(?:from|starting at|as low as)\s*(?:[$€£]|USD|EUR|GBP)?\s*([\d.,]+)/i.exec(String(title || (o && o.title) || ''));
     return !!m && Number(m[1].replace(/,/g, '')) === Number(o.price);
 }
-function priceText(o) {
+/**
+ * A price that is the spend a deal needs, not what something costs (12-16, UI note #1388: "Spend $20 on Grocery Items …
+ * $10 off $20" showed "20.00 USD" and "1 price on record"): the title's "spend $20" or "off $20" is the price.
+ */
+function spendThreshold(o, title) {
+    const t = String(title || (o && o.title) || '');
+    const m = /\bspend\s*(?:[$€£])?\s*([\d.,]+)/i.exec(t) || /\boff\s+(?:a\s+|your\s+)?(?:[$€£])\s*([\d.,]+)/i.exec(t);
+    return !!m && o && o.price != null && Number(m[1].replace(/,/g, '')) === Number(o.price);
+}
+/** The price in words; `title` is the offer's own (the observation carries none). */
+function priceText(o, title = '') {
     if (!o || o.price == null) return 'Price not stated';
-    const from = startsFrom(o) ? 'From ' : '';
-    return o.currency ? `${from}${o.price} ${o.currency}` : `${from}${o.price} (currency not stated)`;
+    const lead = spendThreshold(o, title) ? 'Spend ' : startsFrom(o, title) ? 'From ' : '';
+    return o.currency ? `${lead}${o.price} ${o.currency}` : `${lead}${o.price} (currency not stated)`;
 }
 function shippingText(o) {
     if (!o) return '';
@@ -105,7 +115,7 @@ function latestLine(v) {
     const o = v.latest;
     // A price nobody stated is said quietly: a headline-only source (DealNews' feed) states its price in the title.
     const stated = o && o.price != null;
-    return html`<p class="price-line"><strong class="price${stated ? '' : ' price-none'}" data-price="${stated ? o.price : ''}">${priceText(o)}</strong>${listPriceLine(o)}
+    return html`<p class="price-line"><strong class="price${stated ? '' : ' price-none'}" data-price="${stated ? o.price : ''}">${priceText(o, v.root && v.root.title)}</strong>${listPriceLine(o)}
 ${o && shippingText(o) ? html` <span class="meta">${shippingText(o)}</span>` : ''}
 ${o && o.availability ? html` · <span class="meta">${AVAILABILITY_LABEL[o.availability]}</span>` : ''}
 ${o ? html` <span class="meta as-of">as of ${timeEl(o.observed_at)}</span>` : ''} ${freshnessBadge(v.freshness, v.now)}</p>`;
@@ -166,14 +176,14 @@ function seenLine(v) {
     if (!o) return html`<p class="dl-seen"><span class="badge stale" data-freshness="unobserved">No price seen yet</span></p>`;
     const n = v.trend ? v.trend.count : 1;
     const f = v.freshness || {};
-    return html`<p class="dl-seen"><span class="dl-dot dl-dot--${f.state === 'fresh' ? 'fresh' : 'stale'}" data-freshness="${f.state || 'unobserved'}" aria-hidden="true"></span>${f.state === 'stale' ? 'Last seen' : 'Price seen'} <time datetime="${new Date(Number(o.observed_at)).toISOString()}" title="${when(Number(o.observed_at))}">${ago(Number(o.observed_at), v.now)}</time>${f.state === 'stale' ? ' — it may be gone' : ''} · ${n} price${n === 1 ? '' : 's'} on record${v.root.deal_reason === 'price_drop' ? ' · lowest so far' : ''}</p>`;
+    return html`<p class="dl-seen"><span class="dl-dot dl-dot--${f.state === 'fresh' ? 'fresh' : 'stale'}" data-freshness="${f.state || 'unobserved'}" aria-hidden="true"></span>${f.state === 'stale' ? 'Last seen' : 'Price seen'} <time datetime="${new Date(Number(o.observed_at)).toISOString()}" title="${when(Number(o.observed_at))}">${ago(Number(o.observed_at), v.now)}</time>${f.state === 'stale' ? ' — it may be gone' : ''} ${spendThreshold(o, v.root && v.root.title) ? '' : html` · ${n} price${n === 1 ? '' : 's'} on record`}${v.root.deal_reason === 'price_drop' ? ' · lowest so far' : ''}</p>`;
 }
 
 /** The price, the was-price struck through and the saving, shipping and stock (market outcome 1). */
 function priceRow(v) {
     const o = v.latest;
     const stated = o && o.price != null;
-    return html`<p class="price-line"><strong class="price${stated ? '' : ' price-none'}" data-price="${stated ? o.price : ''}">${priceText(o)}</strong>${listPriceLine(o)}
+    return html`<p class="price-line"><strong class="price${stated ? '' : ' price-none'}" data-price="${stated ? o.price : ''}">${priceText(o, v.root && v.root.title)}</strong>${listPriceLine(o)}
 ${o && shippingText(o) ? html` <span class="meta">${shippingText(o)}</span>` : ''}${o && o.availability ? html` <span class="meta">· ${AVAILABILITY_LABEL[o.availability]}</span>` : ''}</p>`;
 }
 
