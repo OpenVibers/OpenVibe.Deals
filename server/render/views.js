@@ -66,11 +66,27 @@ function spendThreshold(o, title) {
     const m = /\bspend\s*(?:[$€£])?\s*([\d.,]+)/i.exec(t) || /\boff\s+(?:a\s+|your\s+)?(?:[$€£])\s*([\d.,]+)/i.exec(t);
     return !!m && o && o.price != null && Number(m[1].replace(/,/g, '')) === Number(o.price);
 }
+/**
+ * The amount a deal takes off, as its title says it ("$100 to $500 off"), when the source's price is that amount (12-16,
+ * UI note #1480: Taylor's "$100 to $500 off + free shipping" showed "100.00 USD", read as a guitar's price).
+ */
+function discountOf(o, title) {
+    const m = /[$€£]\s*([\d.,]+)(?:\s*(?:to|-|–)\s*[$€£]?\s*([\d.,]+))?\s+off\b/i.exec(String(title || (o && o.title) || ''));
+    return m && o && o.price != null && Number(m[1].replace(/,/g, '')) === Number(o.price) ? m[0].replace(/\s+/g, ' ') : '';
+}
+/** The unit a title prices by ("$14/sq. ft.", "$9.99 per month"), when it is the source's price (UI note #1481). */
+function unitOf(o, title) {
+    const m = /[$€£]\s*([\d.,]+)\s*(?:\/|per\s+)\s*(sq\.?\s*ft\.?|square\s+(?:foot|feet)|sq\.?\s*m\b|lb|kg|oz|month|mo|year|yr|day|night|hour|hr|week|person|each|piece|box|tile|gallon)/i.exec(String(title || (o && o.title) || ''));
+    return m && o && o.price != null && Number(m[1].replace(/,/g, '')) === Number(o.price) ? m[2].replace(/\s+/g, ' ') : '';
+}
 /** The price in words; `title` is the offer's own (the observation carries none). */
 function priceText(o, title = '') {
     if (!o || o.price == null) return 'Price not stated';
+    const off = discountOf(o, title);
+    if (off) return off;
     const lead = spendThreshold(o, title) ? 'Spend ' : startsFrom(o, title) ? 'From ' : '';
-    return o.currency ? `${lead}${o.price} ${o.currency}` : `${lead}${o.price} (currency not stated)`;
+    const unit = unitOf(o, title);
+    return o.currency ? `${lead}${o.price} ${o.currency}${unit ? ` / ${unit}` : ''}` : `${lead}${o.price} (currency not stated)${unit ? ` / ${unit}` : ''}`;
 }
 function shippingText(o) {
     if (!o) return '';
@@ -174,9 +190,12 @@ function expiryLine(r, now) {
 function seenLine(v) {
     const o = v.latest;
     if (!o) return html`<p class="dl-seen"><span class="badge stale" data-freshness="unobserved">No price seen yet</span></p>`;
-    const n = v.trend ? v.trend.count : 1;
+    // Only observations with a price are prices on record; one without is the deal seen (12-16, UI note #1258: "Price
+    // not stated" over "1 price on record").
+    const priced = o.price != null;
+    const n = v.trend ? v.trend.count : priced ? 1 : 0;
     const f = v.freshness || {};
-    return html`<p class="dl-seen"><span class="dl-dot dl-dot--${f.state === 'fresh' ? 'fresh' : 'stale'}" data-freshness="${f.state || 'unobserved'}" aria-hidden="true"></span>${f.state === 'stale' ? 'Last seen' : 'Price seen'} <time datetime="${new Date(Number(o.observed_at)).toISOString()}" title="${when(Number(o.observed_at))}">${ago(Number(o.observed_at), v.now)}</time>${f.state === 'stale' ? ' — it may be gone' : ''} ${spendThreshold(o, v.root && v.root.title) ? '' : html`· ${n} price${n === 1 ? '' : 's'} on record`}${v.root.deal_reason === 'price_drop' ? ' · lowest so far' : ''}</p>`;
+    return html`<p class="dl-seen"><span class="dl-dot dl-dot--${f.state === 'fresh' ? 'fresh' : 'stale'}" data-freshness="${f.state || 'unobserved'}" aria-hidden="true"></span>${f.state === 'stale' ? 'Last seen' : priced ? 'Price seen' : 'Deal seen'} <time datetime="${new Date(Number(o.observed_at)).toISOString()}" title="${when(Number(o.observed_at))}">${ago(Number(o.observed_at), v.now)}</time>${f.state === 'stale' ? ' — it may be gone' : ''} ${spendThreshold(o, v.root && v.root.title) || discountOf(o, v.root && v.root.title) || !n ? '' : html`· ${n} price${n === 1 ? '' : 's'} on record`}${v.root.deal_reason === 'price_drop' ? ' · lowest so far' : ''}</p>`;
 }
 
 /** The price, the was-price struck through and the saving, shipping and stock (market outcome 1). */
