@@ -176,7 +176,7 @@ function seenLine(v) {
     if (!o) return html`<p class="dl-seen"><span class="badge stale" data-freshness="unobserved">No price seen yet</span></p>`;
     const n = v.trend ? v.trend.count : 1;
     const f = v.freshness || {};
-    return html`<p class="dl-seen"><span class="dl-dot dl-dot--${f.state === 'fresh' ? 'fresh' : 'stale'}" data-freshness="${f.state || 'unobserved'}" aria-hidden="true"></span>${f.state === 'stale' ? 'Last seen' : 'Price seen'} <time datetime="${new Date(Number(o.observed_at)).toISOString()}" title="${when(Number(o.observed_at))}">${ago(Number(o.observed_at), v.now)}</time>${f.state === 'stale' ? ' — it may be gone' : ''} ${spendThreshold(o, v.root && v.root.title) ? '' : html` · ${n} price${n === 1 ? '' : 's'} on record`}${v.root.deal_reason === 'price_drop' ? ' · lowest so far' : ''}</p>`;
+    return html`<p class="dl-seen"><span class="dl-dot dl-dot--${f.state === 'fresh' ? 'fresh' : 'stale'}" data-freshness="${f.state || 'unobserved'}" aria-hidden="true"></span>${f.state === 'stale' ? 'Last seen' : 'Price seen'} <time datetime="${new Date(Number(o.observed_at)).toISOString()}" title="${when(Number(o.observed_at))}">${ago(Number(o.observed_at), v.now)}</time>${f.state === 'stale' ? ' — it may be gone' : ''} ${spendThreshold(o, v.root && v.root.title) ? '' : html`· ${n} price${n === 1 ? '' : 's'} on record`}${v.root.deal_reason === 'price_drop' ? ' · lowest so far' : ''}</p>`;
 }
 
 /** The price, the was-price struck through and the saving, shipping and stock (market outcome 1). */
