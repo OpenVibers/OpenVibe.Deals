@@ -1,0 +1,10 @@
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'deals.css'), 'utf8');
+assert.match(css, /\.tabs a \{[^}]*min-width: 44px; min-height: 44px;/);
+assert.match(css, /\.remind \{[^}]*min-height: 44px;/);
+assert.match(css, /\.seller-list a \{[^}]*min-height: 44px;/);
+assert.match(css, /\.ov-sel \{ min-height: 44px !important; \}/);
+console.log('Deals touch targets: tabs, shops, reminders and pickers are 44 px');
