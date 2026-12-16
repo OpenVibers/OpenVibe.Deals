@@ -612,7 +612,7 @@ function createPages(ctx) {
         send(req, res, 200, { title: 'Your deals', decision: pageDecision('/mine', { indexable: false }), body: views.mineList({ list: await offers.mine(req.viewer.subject) }) });
     }));
     router.get('/watches', wrap(async (req, res) => {
-        if (!signedIn(req)) return send(req, res, 200, { title: 'Watches', decision: pageDecision('/watches', { indexable: false }), body: views.message({ heading: 'Watches', text: 'Sign in to watch keywords, products and prices, and to save searches.', action: { href: '/auth/login?next=%2Fwatches', label: 'Sign in' } }) });
+        if (!signedIn(req)) { const query = typeof req.query.query === 'string' ? req.query.query.replace(/\s+/g, ' ').trim().slice(0, 80) : ''; return send(req, res, 200, { title: 'Watches', decision: pageDecision('/watches', { indexable: false }), body: views.message({ heading: 'Watches', text: query ? `Sign in to watch deals matching “${query}”, and to get alerts when prices change.` : 'Sign in to watch keywords, products and prices, and to save searches.', action: { href: `/auth/login?next=${encodeURIComponent(query ? `/watches?query=${query}` : '/watches')}`, label: 'Sign in' } }) }); }
         await watchesPage(req, res);
     }));
 
