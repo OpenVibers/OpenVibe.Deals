@@ -81,7 +81,7 @@ ${raw(String(body))}
 </section>`;
 }
 
-const cards = (list, urls, opts) => (list.length ? html`<ol class="hm-cards">${list.map((v) => card(v, urls, opts))}</ol>` : '');
+const cards = (list, urls, opts) => (list.length ? html`<ol class="hm-cards" tabindex="0" aria-label="Deal cards, scroll sideways">${list.map((v) => card(v, urls, opts))}</ol>` : '');
 
 /** Chips: [{ label, href, n }] → a wrapped list of links with their counts. */
 function chips(list, noun) {
@@ -93,7 +93,7 @@ function chips(list, noun) {
 function stats(items) {
     const shown = items.filter((x) => x.n > 0);
     if (!shown.length) return '';
-    return html`<ul class="hm-stats" aria-label="OpenVibe.Deals in numbers">${shown.map((x) => html`<li><a href="${x.href}"><b>${count(x.n)}</b><span>${x.label}</span></a></li>`)}</ul>`;
+    return html`<ul class="hm-stats" tabindex="0" aria-label="OpenVibe.Deals in numbers, scroll sideways">${shown.map((x) => html`<li><a href="${x.href}"><b>${count(x.n)}</b><span>${x.label}</span></a></li>`)}</ul>`;
 }
 
 /** Questions people ask, answered from how the site works (also the page's FAQPage JSON-LD). */
