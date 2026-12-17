@@ -57,8 +57,8 @@ const split = (html) => ({ head: html.slice(0, html.indexOf('</head>')), body: h
         assert.strictEqual(count(head, /<title>/g), 1);
         assert.ok(head.includes('<link rel="canonical" href="https://openvibe.deals/">'));
         assert.strictEqual(robotsOf(r.text), 'index, follow');
-        assert.ok(head.includes('<link rel="alternate" type="application/rss+xml" href="/feed.xml"'), 'RSS feed link');
-        assert.ok(head.includes('<link rel="alternate" type="application/atom+xml" href="/atom.xml"'), 'Atom feed link');
+        assert.ok(head.includes('<link rel="alternate" type="application/rss+xml" title="New deals" href="/feed.xml">'), 'RSS feed link');
+        assert.ok(head.includes('<link rel="alternate" type="application/atom+xml" title="New deals" href="/feed.atom">'), 'Atom feed link');
         assert.ok(head.includes('<link rel="alternate" type="application/feed+json" href="/feed.json"'), 'JSON feed link');
         assert.ok(count(head, /<script type="application\/ld\+json">/g) >= 1, 'JSON-LD');
     });

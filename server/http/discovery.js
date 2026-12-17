@@ -175,8 +175,9 @@ function createDiscoveryRoutes({ config, store, publication, listings }) {
             ],
             optional: [
                 { title: 'Sitemap', url: abs('/sitemap.xml') },
+                { title: 'Feeds', url: abs('/feed.xml'), note: `RSS and Atom (${abs('/feed.atom')}) for new deals` },
                 { title: 'RSS', url: abs('/feed.xml') },
-                { title: 'Atom', url: abs('/atom.xml') },
+                { title: 'Atom', url: abs('/feed.atom') },
                 { title: 'JSON Feed', url: abs('/feed.json'), note: 'any deal or product as JSON: append .json to its URL (/d/<slug>.json, /p/<slug>.json); product pages are in the sitemap' },
                 { title: 'Full text for language models', url: abs('/llms-full.txt') },
             ],

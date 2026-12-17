@@ -25,6 +25,7 @@ const showcase = require('openvibe-shared/showcase');
  * Caching: only pages rendered for an ANONYMOUS visitor are `public, max-age=60`; everything else
  * is `private, no-store`. Pages vary on Cookie and Authorization.
  */
+const crypto = require('crypto');
 const express = require('express');
 const ovServe = require('openvibe-shared/serve');
 const frame = require('openvibe-shared/frame');
@@ -121,7 +122,8 @@ function createPages(ctx) {
     // ── lists ───────────────────────────────────────────────
 
     const DAY = 24 * 3600 * 1000;
-    const FEEDS = [{ type: 'rss', href: '/feed.xml', title: 'New deals (RSS)' }, { type: 'atom', href: '/atom.xml', title: 'New deals (Atom)' }, { type: 'json', href: '/feed.json', title: 'New deals (JSON Feed)' }];
+    const FEEDS = [{ type: 'json', href: '/feed.json', title: 'New deals (JSON Feed)' }];
+    const FEED_TAGS = sharedSeo.feedLinkTags({ rss: '/feed.xml', atom: '/feed.atom', title: 'New deals' });
     /** The list pages: each one's path, heading, intro and rows (newest-first unless said). */
     const LISTS = {
         hot: { path: '/hot', heading: 'Hot deals', intro: 'Ranked by community votes, newer votes counting more. Every price shows when it was observed.',
@@ -153,6 +155,7 @@ function createPages(ctx) {
             decision: pageDecision(canonical, { empty: total === 0, query: ['page'] }),
             canonical,
             feeds: FEEDS,
+            feedLinks: FEED_TAGS,
             prev: pager.prev ? pager.prev.href : null,
             next: pager.next ? pager.next.href : null,
             body: views.offerList({ heading: L.heading, intro: L.intro, explain: L.explain, views: list, pager, urls, tabs: views.tabs(kind), empty: L.empty }),
@@ -221,6 +224,7 @@ function createPages(ctx) {
             decision: pageDecision('/', { empty: total === 0 }),
             canonical: seo.canonicalUrl(config.baseUrl, '/'),
             feeds: FEEDS,
+            feedLinks: FEED_TAGS,
             // One JSON-LD script for the page: every node in one @graph.
             jsonLd: oneGraph([
                 { '@type': 'WebSite', name: 'OpenVibe.Deals', url: publication.abs('/'), potentialAction: { '@type': 'SearchAction', target: `${publication.abs('/search')}?q={q}`, 'query-input': 'required name=q' } },
@@ -731,12 +735,24 @@ function createPages(ctx) {
         });
     }
     const channel = () => ({ title: 'OpenVibe.Deals — new deals', link: publication.abs('/new'), description: 'New deals, each with its source and the time its price was observed.', language: 'en' });
-
-    router.get('/feed.xml', async (_req, res) => res.type('application/rss+xml').set('Cache-Control', cache.htmlHeaders({ maxAge: 300 })).send(seo.rssFeed({ ...channel(), feedUrl: publication.abs('/feed.xml') }, await feedItems())));
-    router.get('/atom.xml', async (_req, res) => {
-        const items = await feedItems();
-        res.type('application/atom+xml').set('Cache-Control', cache.htmlHeaders({ maxAge: 300 })).send(seo.atomFeed({ ...channel(), feedUrl: publication.abs('/atom.xml'), ...(items.length ? {} : { updated: store.now() }) }, items));
-    });
+    const sendFeed = (req, res, type, xml) => {
+        const etag = `"${crypto.createHash('sha256').update(xml).digest('hex').slice(0, 32)}"`;
+        res.type(type).set('Cache-Control', 'public, max-age=300').set('ETag', etag);
+        const inm = req.headers && req.headers['if-none-match'];
+        if (inm && String(inm).split(',').some((t) => t.trim() === etag || t.trim() === `W/${etag}`)) return res.status(304).end();
+        return res.send(xml);
+    };
+    async function sendDealFeed(req, res, format) {
+        const items = (await feedItems()).filter((i) => i.decision.listable).slice(0, 50).map((i) => ({
+            title: i.title, link: i.url, guid: i.id, description: i.summary, published: i.published, updated: i.updated,
+        }));
+        const self = format === 'rss' ? publication.abs('/feed.xml') : publication.abs('/feed.atom');
+        const xml = sharedSeo.feedXml({ ...channel(), selfUrl: self, ...(items.length ? {} : { updated: store.now() }), items }, { format });
+        return sendFeed(req, res, format === 'rss' ? 'application/rss+xml' : 'application/atom+xml', xml);
+    }
+    router.get('/feed.xml', async (req, res) => sendDealFeed(req, res, 'rss'));
+    router.get('/feed.atom', async (req, res) => sendDealFeed(req, res, 'atom'));
+    router.get('/atom.xml', async (req, res) => sendDealFeed(req, res, 'atom'));
     router.get('/feed.json', async (_req, res) => res.type('application/feed+json').set('Cache-Control', cache.htmlHeaders({ maxAge: 300 })).send(JSON.stringify(seo.jsonFeed({ ...channel(), feedUrl: publication.abs('/feed.json') }, await feedItems()))));
 
     // The public pages the agent layer's Markdown twins (server/agent-pages.js) render with the same builders.

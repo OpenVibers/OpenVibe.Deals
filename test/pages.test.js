@@ -189,12 +189,28 @@ const { boot, check, done, robotsOf, jsonLd, HOUR } = require('./helpers/boot');
         const fresh = await t.submit(bob, { url: 'https://books.example/novel', title: 'Hardcover novel', price: '12.50', currency: 'GBP' });
         const rss = await t.get('/feed.xml');
         assert.match(rss.headers.get('content-type'), /rss\+xml/);
+        assert.strictEqual(rss.headers.get('cache-control'), 'public, max-age=300');
+        assert.ok(rss.headers.get('etag'), 'RSS has an ETag');
         assert.match(rss.text, new RegExp(`<guid isPermaLink="false">deals:offer:${fresh.id}</guid>`));
         assert.match(rss.text, /12.50 GBP as of 2026-/);
-        const atom = await t.get('/atom.xml');
-        assert.match(atom.text, /<feed xmlns="http:\/\/www.w3.org\/2005\/Atom">/);
+        const atom = await t.get('/feed.atom');
+        assert.match(atom.text, /<feed xmlns="http:\/\/www\.w3\.org\/2005\/Atom"/);
+        assert.strictEqual(atom.headers.get('cache-control'), 'public, max-age=300');
+        assert.ok(atom.headers.get('etag'), 'Atom has an ETag');
+        assert.match(atom.text, /<title>Hardcover novel<\/title>/);
+        const cached = await t.get('/feed.atom', { headers: { 'if-none-match': atom.headers.get('etag') } });
+        assert.strictEqual(cached.status, 304, 'If-None-Match revalidates with 304');
+        const legacy = await t.get('/atom.xml');
+        assert.ok(legacy.text.includes('<feed xmlns="http://www.w3.org/2005/Atom"'));
         const jf = (await t.get('/feed.json')).json();
         assert.ok(jf.items.some((i) => i.id === `deals:offer:${fresh.id}`));
+        const llms = (await t.get('/llms.txt')).text;
+        assert.ok(llms.includes('- [Feeds](https://openvibe.deals/feed.xml): RSS and Atom (https://openvibe.deals/feed.atom) for new deals'));
+        for (const path of ['/', '/new']) {
+            const page = (await t.get(path)).text;
+            assert.ok(page.includes('<link rel="alternate" type="application/rss+xml" title="New deals" href="/feed.xml">'), `${path}: RSS head link`);
+            assert.ok(page.includes('<link rel="alternate" type="application/atom+xml" title="New deals" href="/feed.atom">'), `${path}: Atom head link`);
+        }
     });
 
     await check('robots.txt, llms.txt and the sitemap index; sitemaps list only indexable deals', async () => {
