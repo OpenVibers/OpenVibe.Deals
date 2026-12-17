@@ -308,6 +308,23 @@ function sourceLabel(o) {
     return 'a member';
 }
 
+const DESCRIPTION_BREAK = /\s+(?=(?:Material\s*&\s*Care|Fabric\s*&\s*Care|Size\s*&\s*Fit|Specifications?|Product\s+Details|Details|Features|Imported|Care\s+Instructions?|Shipping\s*&\s*Returns)\b)/i;
+/** Imported details split into readable paragraphs and exact duplicate sentences dropped (#1764). */
+function descriptionParagraphs(text) {
+    const split = respace(text).replace(/\r\n?/g, '\n').trim();
+    if (!split) return [];
+    return split.split(/\n{2,}|\s+(?=(?:Material\s*&\s*Care|Fabric\s*&\s*Care|Size\s*&\s*Fit|Specifications?|Product\s+Details|Details|Features|Imported|Care\s+Instructions?|Shipping\s*&\s*Returns)\b)/i)
+        .map((part) => {
+            const seen = new Set();
+            return part.split(/(?<=[.!?])\s+/).filter((sentence) => {
+                const key = sentence.toLowerCase().replace(/\s+/g, ' ').trim();
+                if (!key || seen.has(key)) return false;
+                seen.add(key);
+                return true;
+            }).join(' ').trim();
+        }).filter(Boolean);
+}
+
 function comments(c) {
     if (!c || c.state === 'off') return '';
     if (c.state === 'unavailable') return html`<p class="notice">Comments are unavailable right now.</p>`;
@@ -346,7 +363,7 @@ ${r.expires_at && r.status === 'active' ? html`<p class="meta">Stated end: ${tim
 ${voteForm}</div>
 ${v.hotness ? html`<details class="meta-more"><summary>How the score works</summary><p class="meta">Hotness ${v.hotness.hot}: the votes over the deal's age (formula ${v.hotness.formula}), computed ${timeEl(v.hotness.computed_at)}.</p></details>` : ''}
 </section>
-${r.description ? html`<section class="description">${raw(renderMarkdown(r.text_origin === 'imported' ? respace(r.description) : r.description, { rel: 'nofollow ugc noopener' }))}</section>` : ''}
+${r.description ? html`<section class="description">${r.text_origin === 'imported' ? raw(descriptionParagraphs(r.description).map((para) => renderMarkdown(para, { rel: 'nofollow ugc noopener' })).join('')) : raw(renderMarkdown(r.description, { rel: 'nofollow ugc noopener' }))}</section>` : ''}
 ${r.ai_summary ? html`<section class="disclosure"><p><strong>AI-assisted summary</strong>${r.review_state === 'reviewed' ? ' (reviewed by a person)' : ' (not yet reviewed by a person)'}</p><p>${r.ai_summary}</p></section>` : ''}
 ${r.review_state === 'pending' && r.text_origin === 'imported' ? html`<p class="disclosure">This deal was imported from a source and has not been reviewed by a person yet.</p>` : ''}
 <dl class="facts">
@@ -612,4 +629,4 @@ function message({ heading, text, action }) {
     return html`<h1>${heading}</h1><p>${text}</p>${action ? html`<p><a class="button" href="${action.href}">${action.label}</a></p>` : ''}`;
 }
 
-module.exports = { priceText, respace, storesPage, offerList, tabs, offerPage, productPage, submitForm, watchesPage, watchPage, watchGate, searchPage, modPage, storePage, sellerPage, sellersPage, categoryPage, categoriesPage, message, mineList, priceText, when, ago };
+module.exports = { priceText, respace, descriptionParagraphs, storesPage, offerList, tabs, offerPage, productPage, submitForm, watchesPage, watchPage, watchGate, searchPage, modPage, storePage, sellerPage, sellersPage, categoryPage, categoriesPage, message, mineList, priceText, when, ago };

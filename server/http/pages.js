@@ -727,7 +727,7 @@ function createPages(ctx) {
             // A source policy may require attribution: carried as text in the summary and as a tag.
             const via = v.attribution ? `Deal via ${v.attribution.text}` : null;
             return {
-                id: `deals:offer:${o.id}`, url: publication.abs(publication.offerPath(o)), title: o.title,
+                id: `tag:openvibe.deals,2026:offer/${o.id}`, url: publication.abs(publication.offerPath(o)), title: o.title,
                 summary: `${via ? `${via}. ` : ''}${price}${v.root.seller ? ` at ${v.root.seller}` : v.store ? ` at ${v.store.name || v.store.domain}` : ''}.${o.description ? ` ${o.description.slice(0, 300)}` : ''}`,
                 tags: via ? [via] : undefined,
                 published: o.created_at, updated: Math.max(o.updated_at, v.latest ? v.latest.observed_at : 0), decision: v.decision,
@@ -744,7 +744,7 @@ function createPages(ctx) {
     };
     async function sendDealFeed(req, res, format) {
         const items = (await feedItems()).filter((i) => i.decision.listable).slice(0, 50).map((i) => ({
-            title: i.title, link: i.url, guid: i.id, description: i.summary, published: i.published, updated: i.updated,
+            title: i.title, link: i.url, guid: i.id, description: i.summary, author: 'OpenVibe.Deals', published: i.published, updated: i.updated,
         }));
         const self = format === 'rss' ? publication.abs('/feed.xml') : publication.abs('/feed.atom');
         const xml = sharedSeo.feedXml({ ...channel(), selfUrl: self, ...(items.length ? {} : { updated: store.now() }), items }, { format });
