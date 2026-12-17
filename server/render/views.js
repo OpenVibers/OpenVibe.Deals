@@ -82,7 +82,7 @@ function unitOf(o, title) {
 /** The price in words; `title` is the offer's own (the observation carries none). */
 function priceText(o, title = '') {
     if (!o || o.price == null) return 'Price not stated';
-    if (Number(o.price) === 0 && /qualifying plan/i.test(String(title || ''))) return 'Free with a qualifying plan';
+    if (Number(o.price) === 0 && /(?:qualifying|qualified)\s+plan/i.test(String(title || ''))) return 'Free with a qualifying plan';
     const off = discountOf(o, title);
     if (off) return off;
     const lead = spendThreshold(o, title) ? 'Spend ' : startsFrom(o, title) ? 'From ' : '';

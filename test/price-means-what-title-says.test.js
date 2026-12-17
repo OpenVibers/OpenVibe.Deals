@@ -12,5 +12,6 @@ assert.strictEqual(views.priceText(o('9.99'), 'Paramount+ for $9.99 per month'),
 assert.strictEqual(views.priceText(o('20'), 'Spend $20 on Grocery Items, get $10 off $20'), 'Spend 20 USD', 'a spend threshold, as before');
 assert.strictEqual(views.priceText(o('49.99'), 'Sony headphones $49.99 (save $30 off list)'), '49.99 USD', 'a plain price stays plain');
 assert.strictEqual(views.priceText(o('10'), 'Take $10 off $50 orders'), '$10 off');
+assert.strictEqual(views.priceText(o('0.00'), 'Samsung Galaxy A37 5G 128GB Smartphone Free w/ Qualified Plan'), 'Free with a qualifying plan');
 assert.strictEqual(views.priceText(null), 'Price not stated');
 console.log('price-means-what-title-says: discounts, units and unpriced sightings said plainly');
