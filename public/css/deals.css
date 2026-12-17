@@ -152,7 +152,7 @@ code { overflow-wrap: anywhere; }
 .seller-list li:has(a:focus-visible) { outline: 2px solid var(--accent, #3b82f6); outline-offset: 2px; }
 .seller-list a { min-width: 0; overflow-wrap: anywhere; font-weight: 600; color: var(--text-primary, #e6edf7); text-decoration: none; }
 .seller-list a::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
-.seller-list a:focus-visible { outline: none; }
+.seller-list a:focus-visible { outline: 2px solid var(--accent, #3b82f6); outline-offset: 2px; }
 .seller-list .meta { flex: none; padding: 2px 9px; border-radius: 999px; font-size: .78rem; font-variant-numeric: tabular-nums; white-space: nowrap;
   background: color-mix(in srgb, var(--text-primary, #fff) 6%, transparent); color: var(--text-secondary, #96a7c2); }
 /* The front page (server/render/home.js): stats beside the hero, then sections of deal cards, chips and questions. */
