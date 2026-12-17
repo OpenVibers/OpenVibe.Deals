@@ -213,6 +213,19 @@ const { boot, check, done, robotsOf, jsonLd, HOUR } = require('./helpers/boot');
         }
     });
 
+    await check('the advertised MCP discovery card names only the Network server', async () => {
+        const card = await t.get('/.well-known/mcp.json');
+        assert.strictEqual(card.status, 200);
+        assert.match(card.headers.get('content-type'), /^application\/json/);
+        assert.deepStrictEqual(card.json().servers.map(({ name, url }) => [name, url]), [
+            ['openvibe-network', 'https://openvibe.services/mcp'],
+        ]);
+        const alias = await t.get('/.well-known/mcp');
+        assert.strictEqual(alias.status, 200);
+        assert.deepStrictEqual(alias.json(), card.json());
+        assert.strictEqual((await t.get('/mcp')).status, 404, 'discovery never enables a local protocol endpoint');
+    });
+
     await check('robots.txt, llms.txt and the sitemap index; sitemaps list only indexable deals', async () => {
         const robots = await t.get('/robots.txt');
         assert.match(robots.text, /Sitemap: https:\/\/openvibe.deals\/sitemap.xml/);
