@@ -55,6 +55,11 @@ const RETAILER = 'https://www.zappos.com';
         const spaced = await byUrl(`${RETAILER}/p/${n}`);
         assert.ok(spaced && /comfortDropped/.test(spaced.description || ''), `the import keeps the source's text as it came: ${spaced && spaced.description}`);
         {
+            const offerPage = await t.get(`/d/${spaced.slug}`);
+            const description = /<section class="description">([\s\S]*?)<\/section>/.exec(offerPage.text);
+            assert.ok(description && description[1].includes('<p>') && !description[1].includes('&lt;p&gt;'), 'imported paragraphs render as HTML, not escaped strings');
+        }
+        {
             const ld = /<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec((await t.get(`/d/${spaced.slug}`)).text);
             assert.ok(ld && /comfort Dropped shoulders and a relaxed fit Everyday/.test(ld[1]), `the JSON-LD description is spaced: ${ld && ld[1].slice(0, 300)}`);
         }
