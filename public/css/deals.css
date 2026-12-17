@@ -73,8 +73,8 @@ form.inline button { margin: 0 0 0 8px; padding: 2px 10px; font-size: .85rem; }
 .deal-item .meta { margin: 2px 0 0; font-size: .82rem; }
 @media (max-width: 600px) { .deal-item { padding: 12px; } }
 .badge.fresh { border-color: var(--success, #22c55e); color: var(--success-text, var(--success, #22c55e)); }
-.badge.stale, .badge.expired { border-color: color-mix(in srgb, var(--warning, #f59e0b) 40%, transparent); color: var(--warning-text, var(--warning, #f59e0b)); }
-.stale-notice { border-color: var(--warning, #f59e0b); }
+.badge.stale, .badge.expired { border-color: color-mix(in srgb, var(--warning, #f59e0b) 40%, var(--border-light, #2c3d5c)); color: var(--warning-text, var(--warning, #f59e0b)); }
+.stale-notice { border-color: color-mix(in srgb, var(--warning, #f59e0b) 45%, var(--border, #1f2d47)); }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; }
 .facts dt { color: var(--text-muted, #7386a3); }
 .facts dd { margin: 0; }
@@ -216,10 +216,10 @@ code { overflow-wrap: anywhere; }
 .hm-fold > summary:focus-visible { outline: 2px solid var(--accent, #3b82f6); outline-offset: -2px; border-radius: 14px; }
 .hm-fold .sc-sec { margin: 0; max-width: none; padding: 0 16px 14px; }
 @media (max-width: 600px) {
-  .hm-cards, .hm-cf, .hm-stats { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-inline: 16px; scrollbar-width: none; gap: 10px; margin-left: -16px; margin-right: -16px; padding: 0 16px 4px; }
-  .hm-cards::-webkit-scrollbar, .hm-cf::-webkit-scrollbar, .hm-stats::-webkit-scrollbar { display: none; }
-  .hm-cards > li, .hm-cf > li { flex: 0 0 82%; scroll-snap-align: start; }
-  .hm-stats > li { flex: 0 0 auto; width: 132px; scroll-snap-align: start; }
+  /* UI note #2336: on a phone the stats and deal cards wrap in place, so every card is visible with no hidden rail. */
+  .hm-cards, .hm-cf { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-left: 0; margin-right: 0; padding: 0; overflow: visible; }
+  .hm-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-left: 0; margin-right: 0; padding: 0; overflow: visible; }
+  .hm-cards > li, .hm-cf > li, .hm-stats > li { flex: none; width: auto; }
   .hm-chips > li:nth-child(n+11) { display: none; }
 }
 

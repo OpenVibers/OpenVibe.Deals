@@ -44,6 +44,11 @@ const RETAILER = 'https://www.zappos.com';
         // UI note #754 (12-13): chained joins and three-letter words, names kept whole.
         assert.strictEqual(respace('pairs with any fitEveryday tee wearMaterial & Care100% cottonImportedSize & FitRelaxed fit. On YouTube, WordPress, JavaScript, McDonald.'),
             'pairs with any fit Everyday tee wear Material & Care 100% cotton Imported Size & Fit Relaxed fit. On YouTube, WordPress, JavaScript, McDonald.');
+        // UI note #1764: imported details break into paragraphs and exact duplicate sentences are dropped.
+        const { descriptionParagraphs } = require('../server/render/views');
+        const paras = descriptionParagraphs('Soft cotton.Dropped shoulders.Dropped shoulders. Material & Care100% cotton.Size & FitRelaxed fit.');
+        assert.ok(paras.length >= 3, JSON.stringify(paras));
+        assert.strictEqual((paras.join(' ').match(/Dropped shoulders/g) || []).length, 1, 'duplicate sentence dropped');
         // The structured data search engines read says the same words as the page (12-13, note #754).
         t.sources.put(item({ summary: 'Soft cotton for all-day comfortDropped shoulders and a relaxed fitEveryday.' }));
         await t.ctx.importer.pull();
