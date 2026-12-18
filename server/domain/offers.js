@@ -44,9 +44,9 @@ function createOffers(deps) {
                                  VALUES (@id, @slug, @title, @description, @url, @url_norm, @store_id, @product_id, @category, @origin, @submitted_by,
                                      @text_origin, @review_state, @ai_summary, 'active', @expires_at, @seller, @now, @now)`),
         insertSource: db.prepare(`INSERT INTO deal_offer_sources (id, offer_id, kind, ref_service, ref_type, ref_id, ref_part, ref_revision, source_key, url, label,
-                                      license_note, submitted_by, retrieved_at, created_at, updated_at)
+                                      license_note, submitted_by, retrieved_at, variant_size, created_at, updated_at)
                                   VALUES (@id, @offer_id, @kind, @ref_service, @ref_type, @ref_id, @ref_part, @ref_revision, @source_key, @url, @label,
-                                      @license_note, @submitted_by, @retrieved_at, @now, @now)`),
+                                      @license_note, @submitted_by, @retrieved_at, @variant_size, @now, @now)`),
         sourceByRef: db.prepare('SELECT * FROM deal_offer_sources WHERE kind = ? AND ref_service = ? AND ref_id = ? AND ref_part = ?'),
         insertObs: db.prepare(`INSERT INTO deal_price_observations (id, offer_id, source_id, observed_at, recorded_at, price, price_num, list_price, list_price_num,
                                    currency, shipping, shipping_num, shipping_note, condition, availability, origin, observed_by, source_revision, note)
@@ -102,7 +102,8 @@ function createOffers(deps) {
         const row = {
             id: newId('dos'), offer_id: offerId, kind: s.kind, ref_service: s.ref_service, ref_type: s.ref_type, ref_id: s.ref_id, ref_part: part,
             ref_revision: s.ref_revision == null ? null : s.ref_revision, source_key: s.source_key || null, url: s.url || null, label: s.label || null,
-            license_note: s.license_note || null, submitted_by: s.submitted_by || null, retrieved_at: s.retrieved_at == null ? null : s.retrieved_at, now: store.now(),
+            license_note: s.license_note || null, submitted_by: s.submitted_by || null, retrieved_at: s.retrieved_at == null ? null : s.retrieved_at,
+            variant_size: s.variant_size == null ? null : String(s.variant_size).slice(0, 80), now: store.now(),
         };
         await q.insertSource.run(row);
         return await q.sourceByRef.get(s.kind, s.ref_service, s.ref_id, part);

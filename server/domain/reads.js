@@ -22,20 +22,48 @@ function createReads({ store }) {
                                     FROM deal_price_observations o JOIN deal_offer_sources s ON s.id = o.source_id
                                    WHERE o.offer_id IN (SELECT value FROM jsonb_array_elements_text(?::jsonb))
                                    ORDER BY o.observed_at DESC, o.seq DESC`),
-        latest: db.prepare(`SELECT o.*, s.kind AS source_kind, s.ref_service, s.ref_id, s.source_key, s.url AS source_url, s.label AS source_label
-                              FROM deal_price_observations o JOIN deal_offer_sources s ON s.id = o.source_id
-                             WHERE o.offer_id IN (SELECT value FROM jsonb_array_elements_text(?::jsonb)) AND s.removed_at IS NULL
-                             ORDER BY o.observed_at DESC, o.seq DESC LIMIT 1`),
+        // Current observation per active source (newest per source). A folded product-variant deal displays the lowest
+        // stated eligible variant price; ordinary offers keep their newest observation.
+        latest: db.prepare(`WITH current AS (
+                                 SELECT DISTINCT ON (o.source_id) o.id, o.source_id, o.price_num, o.observed_at, o.seq, s.variant_size
+                                   FROM deal_price_observations o JOIN deal_offer_sources s ON s.id = o.source_id
+                                  WHERE o.offer_id IN (SELECT value FROM jsonb_array_elements_text(?::jsonb)) AND s.removed_at IS NULL
+                                  ORDER BY o.source_id, o.observed_at DESC, o.seq DESC
+                             ), flagged AS (
+                                 SELECT c.*, MAX(CASE WHEN c.variant_size IS NOT NULL THEN 1 ELSE 0 END) OVER () AS has_variant FROM current c
+                             ), picked AS (
+                                 SELECT id FROM flagged f ORDER BY
+                                     CASE WHEN f.has_variant = 1 AND f.variant_size IS NOT NULL AND f.price_num IS NOT NULL THEN 0
+                                          WHEN f.has_variant = 1 THEN 1 ELSE 0 END,
+                                     CASE WHEN f.variant_size IS NOT NULL AND f.price_num IS NOT NULL THEN f.price_num END ASC NULLS LAST,
+                                     f.observed_at DESC, f.seq DESC LIMIT 1
+                             )
+                             SELECT o.*, s.kind AS source_kind, s.ref_service, s.ref_id, s.source_key, s.url AS source_url, s.label AS source_label
+                               FROM picked p JOIN deal_price_observations o ON o.id = p.id JOIN deal_offer_sources s ON s.id = o.source_id`),
         sources: db.prepare(`SELECT * FROM deal_offer_sources WHERE offer_id IN (SELECT value FROM jsonb_array_elements_text(?::jsonb)) ORDER BY created_at, seq`),
         votes: db.prepare(`SELECT offer_id, subject, value, weight, ip_hash, updated_at, seq FROM deal_votes
                             WHERE offer_id IN (SELECT value FROM jsonb_array_elements_text(?::jsonb)) ORDER BY updated_at, seq`),
         members: db.prepare('SELECT * FROM deal_offers WHERE merged_into = ? ORDER BY merged_at'),
         lastSnapshot: db.prepare('SELECT * FROM deal_hotness_snapshots WHERE offer_id = ? ORDER BY id DESC LIMIT 1'),
         // The batched forms: one statement for every offer of a page instead of one per offer.
-        latestByOffer: db.prepare(`SELECT DISTINCT ON (o.offer_id) o.*, s.kind AS source_kind, s.ref_service, s.ref_id, s.source_key, s.url AS source_url, s.label AS source_label
-                                      FROM deal_price_observations o JOIN deal_offer_sources s ON s.id = o.source_id
-                                     WHERE o.offer_id IN (SELECT value FROM jsonb_array_elements_text(?::jsonb)) AND s.removed_at IS NULL
-                                     ORDER BY o.offer_id, o.observed_at DESC, o.seq DESC`),
+        latestByOffer: db.prepare(`WITH current AS (
+                                      SELECT DISTINCT ON (o.offer_id, o.source_id) o.id, o.offer_id, o.source_id, o.price_num, o.observed_at, o.seq, s.variant_size
+                                        FROM deal_price_observations o JOIN deal_offer_sources s ON s.id = o.source_id
+                                       WHERE o.offer_id IN (SELECT value FROM jsonb_array_elements_text(?::jsonb)) AND s.removed_at IS NULL
+                                       ORDER BY o.offer_id, o.source_id, o.observed_at DESC, o.seq DESC
+                                  ), flagged AS (
+                                      SELECT c.*, MAX(CASE WHEN c.variant_size IS NOT NULL THEN 1 ELSE 0 END) OVER (PARTITION BY c.offer_id) AS has_variant FROM current c
+                                  ), picked AS (
+                                      SELECT DISTINCT ON (f.offer_id) f.offer_id, f.id FROM flagged f
+                                       ORDER BY f.offer_id,
+                                           CASE WHEN f.has_variant = 1 AND f.variant_size IS NOT NULL AND f.price_num IS NOT NULL THEN 0
+                                                WHEN f.has_variant = 1 THEN 1 ELSE 0 END,
+                                           CASE WHEN f.variant_size IS NOT NULL AND f.price_num IS NOT NULL THEN f.price_num END ASC NULLS LAST,
+                                           f.observed_at DESC, f.seq DESC
+                                  )
+                                  SELECT o.*, s.kind AS source_kind, s.ref_service, s.ref_id, s.source_key, s.url AS source_url, s.label AS source_label
+                                    FROM picked p JOIN deal_price_observations o ON o.id = p.id JOIN deal_offer_sources s ON s.id = o.source_id
+                                   ORDER BY p.offer_id`),
         lastSnapshots: db.prepare(`SELECT DISTINCT ON (offer_id) * FROM deal_hotness_snapshots
                                     WHERE offer_id IN (SELECT value FROM jsonb_array_elements_text(?::jsonb))
                                     ORDER BY offer_id, id DESC`),
