@@ -157,8 +157,30 @@ function createDiscoveryRoutes({ config, store, publication, listings }) {
         res.type('text/plain').set('Cache-Control', cache.htmlHeaders({ maxAge: 3600 })).send(body);
     });
 
+    // The curl + jq recipes and agent links for /llms.txt and /llms-full.txt (plan-seo-agents section 2, command line).
+    function commandLineBlock() {
+        return [
+            '## Command line', '',
+            'Public deals, crowdfunding and API metadata with curl and jq:', '',
+            '```sh',
+            `curl -fsS "${abs('/openapi.json')}" | jq '.paths | keys | length'`,
+            `curl -fsS "${abs('/crowdfunding.json')}" | jq '{platforms: (.platforms | length), campaigns: .total}'`,
+            `curl -fsS "${abs('/feed.xml')}" | head -5`,
+            `curl -fsS "${abs('/llms.txt')}" | grep -A 20 '^## Command line'`,
+            '```', '',
+            `Agent descriptor: ${abs('/.well-known/agent.json')}`,
+            `MCP servers: ${abs('/.well-known/mcp.json')}`,
+            'MCP server: https://openvibe.services/mcp',
+            `OpenAPI: ${abs('/openapi.json')}`,
+            'Agent front door: https://openvibe.network/agents',
+            'The whole network for agents: https://openvibe.network/llms.txt',
+            '', '',
+        ].join('\n');
+    }
+
     router.get('/llms.txt', (_req, res) => {
-        res.type('text/plain').set('Cache-Control', cache.htmlHeaders({ maxAge: 3600 })).send(sharedSeo.llmsTxt({
+        const block = commandLineBlock();
+        const txt = sharedSeo.llmsTxt({
             name: 'OpenVibe.Deals',
             summary: SITE_SUMMARY,
             details: 'A price on this site is an observation: it has a source and an observed_at time, and it is only claimed "as of" that time. Offers whose latest observation is older than the freshness window are marked stale and are noindex; expired offers are noindex; a price nobody stated is shown as "not stated" and omitted from structured data (never 0). Every deal page has a JSON twin at <deal URL>.json with the full observation history, sources, votes and indexability reasons. Imported and AI-assisted text is noindex until a person reviews it.',
@@ -181,25 +203,33 @@ function createDiscoveryRoutes({ config, store, publication, listings }) {
                 { title: 'JSON Feed', url: abs('/feed.json'), note: 'any deal or product as JSON: append .json to its URL (/d/<slug>.json, /p/<slug>.json); product pages are in the sitemap' },
                 { title: 'Full text for language models', url: abs('/llms-full.txt') },
             ],
-        }));
+        });
+        const optionalAt = txt.indexOf('\n## Optional\n');
+        res.type('text/plain').set('Cache-Control', cache.htmlHeaders({ maxAge: 3600 }))
+            .send(optionalAt >= 0 ? txt.slice(0, optionalAt + 1) + block + txt.slice(optionalAt + 1) : txt + '\n' + block);
     });
 
     router.get('/llms-full.txt', async (_req, res) => {
         // The sitemap's gate (indexable RIGHT NOW), each entry as a short summary — the full source
         // text behind an imported deal is never included, and neither is an observation we cannot state.
+        // The Command line block is added after generation, so its bytes are reserved from the cap up front.
+        const block = commandLineBlock();
         const entries = await offerEntries();
         const pages = [];
         for (const e of entries) {
             if (!e.decision.indexable) continue;
             pages.push({ title: e.title, url: e.loc, text: e.text });
         }
-        res.type('text/plain').set('Cache-Control', cache.htmlHeaders({ maxAge: 3600 })).send(sharedSeo.llmsFull({
+        const full = sharedSeo.llmsFull({
             site: 'OpenVibe.Deals',
             summary: SITE_SUMMARY,
             base: config.baseUrl,
-            maxBytes: 512 * 1024,
+            maxBytes: 512 * 1024 - Buffer.byteLength(block),
             sections: [{ title: 'Deals', pages }],
-        }));
+        });
+        const first = full.indexOf('\n## ');
+        res.type('text/plain').set('Cache-Control', cache.htmlHeaders({ maxAge: 3600 }))
+            .send(first >= 0 ? full.slice(0, first + 1) + block + full.slice(first + 1) : block + full);
     });
 
     router.get('/sitemap.xml', async (_req, res) => {
