@@ -144,7 +144,9 @@ function createOffers(deps) {
         const latest = await reads.latestObservation(ids);
         const displayedSourceId = latest && latest.source_id ? latest.source_id : null;
         let reason = null;
-        if (displayedSourceId) {
+        // The selected observation must itself be eligible: when the last in-stock size disappears, a sold-out
+        // fallback's older savings must never revive the deal badge.
+        if (displayedSourceId && latest && isEligibleAvailability(latest.availability)) {
             const eligible = (await reads.observations(ids)).filter((o) => o.source_id === displayedSourceId
                 && !o.source_removed_at && isEligibleAvailability(o.availability));
             const displayedObs = latest.id ? ((await q.obs.get(latest.id)) || latest) : latest;

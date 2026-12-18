@@ -370,6 +370,34 @@ const { sourceItem } = require('./helpers/mocks');
         assert.strictEqual((await t.ctx.store.db.prepare('SELECT COUNT(*) AS n FROM deal_price_observations WHERE offer_id = ?').get(offer.id)).n, 2);
     });
 
+    await check('removing the last in-stock size does not revive a sold-out size’s old saving as a badge', async () => {
+        const base = 'https://sold-out-badge.example/products/shoe';
+        const mk = (id, size, price, list, rev = 1, availability = 'InStock') => sourceItem({ id, kind: 'offer', title: `Stock Shoe - Size ${size}`,
+            url: `${base}?size=${size}`, retrievedAt: T0 - HOUR + rev * 1000, revision: rev,
+            fields: { price, currency: 'USD', list_price: list, availability, seller: 'Stock Shop' } });
+        const M = 'itm_01K5AAAAAAAAAAAAAAAAAAAAZ1', S = 'itm_01K5AAAAAAAAAAAAAAAAAAAAZ2';
+        t.sources.put(mk(S, 'S', '80.00', '160.00'));
+        t.sources.put(mk(M, 'M', '100.00', '200.00'));
+        let out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { created: 1, attached: 1 }, JSON.stringify(out));
+        let deal = (await byStore('sold-out-badge.example'))[0];
+        assert.strictEqual(deal.deal_reason, 'list_price');
+        // S sells out (its old InStock list-price observation stays in history); M is still the eligible display.
+        t.sources.put(mk(S, 'S', '80.00', '160.00', 2, 'SoldOut'));
+        out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { updated: 1 }, JSON.stringify(out));
+        deal = (await byStore('sold-out-badge.example'))[0];
+        assert.strictEqual(deal.deal_reason, 'list_price', 'M still carries its eligible saving');
+        // Remove the last in-stock size M: the fallback display is sold-out S and must not revive its old saving.
+        const mItem = t.sources.items.find((i) => i.id === M);
+        t.sources.put({ ...mItem, removed: { at: new Date(t.clock.now()).toISOString(), reason: 'last one gone' } });
+        out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { removed: 1 }, JSON.stringify(out));
+        deal = (await byStore('sold-out-badge.example'))[0];
+        assert.strictEqual(deal.deal_reason, null, 'a sold-out fallback never badges the deal from its older savings');
+        assert.strictEqual((await t.offerJson(deal.slug)).latest_observation.availability, 'sold_out');
+    });
+
     await check('a base-URL collision keeps each row on its priced source link instead of attaching a variant mismatch', async () => {
         const base = 'https://collision.example/products/jacket';
         // Another offer (different seller) already owns the common base URL.
