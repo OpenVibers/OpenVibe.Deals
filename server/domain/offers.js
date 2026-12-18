@@ -16,7 +16,7 @@
  */
 const {
     ApiError, newId, normalizeUrl, urlKey, domainOf, slugify, parseAmount, parseCurrency, parseEnum, parseInstant,
-    text, longText, CONDITIONS, AVAILABILITY,
+    text, longText, CONDITIONS, AVAILABILITY, isEligibleAvailability,
 } = require('./values');
 const { isDeal } = require('./price-trend');
 const { evaluateImport, retailerDomainsFor } = require('./import-review');
@@ -129,7 +129,10 @@ function createOffers(deps) {
         // kept on the offer where its labels are (migration 0008); a person's own observation does not
         // select a crawled offer and leaves that decision alone.
         if (origin === 'import' || origin === 'import_refresh') {
-            const reason = isDeal(await reads.observations([offerId]), Boolean(watchEvents && watchEvents.priceBelowMatched));
+            // Raw observations stay in history; badges use eligible offers only (a cheaper sold-out variant cannot
+            // create a price drop or list-price badge).
+            const eligible = (await reads.observations([offerId])).filter((o) => !o.source_removed_at && isEligibleAvailability(o.availability));
+            const reason = isDeal(eligible, Boolean(watchEvents && watchEvents.priceBelowMatched));
             await db.prepare('UPDATE deal_offers SET deal_reason = ?, updated_at = ? WHERE id = ? AND deal_reason IS DISTINCT FROM ?').run(reason, now, offerId, reason);
         }
         return obs;

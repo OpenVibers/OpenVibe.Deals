@@ -8,7 +8,42 @@
  * votes — is read across the group, and unmerging (clearing the pointer) gives B back exactly what
  * it had. A vote a person cast on both A and B counts once: their most recent row in the group.
  */
-const { ApiError } = require('./values');
+const { ApiError, isEligibleAvailability } = require('./values');
+
+const newest = (a, b) => Number(b.observed_at) - Number(a.observed_at) || Number(b.seq) - Number(a.seq);
+
+/**
+ * The one same observation across a group: a folded variant deal takes its lowest eligible variant price in one
+ * comparable currency (the newest eligible priced variant's currency, else the newest priced one's); ordinary offers
+ * keep their newest observation. SQL q.latest mirrors this exactly.
+ */
+function pickGroupLatest(rows) {
+    const list = (rows || []).filter(Boolean);
+    if (!list.length) return null;
+    const hasVariant = list.some((o) => o.variant_size != null);
+    if (!hasVariant) return [...list].sort(newest)[0];
+    const variantPriced = list.filter((o) => o.variant_size != null && o.price_num != null && o.currency != null);
+    const eligiblePriced = variantPriced.filter((o) => isEligibleAvailability(o.availability));
+    const ref = [...eligiblePriced].sort(newest)[0] || [...variantPriced].sort(newest)[0];
+    const currency = ref ? ref.currency : null;
+    const rank = (o) => {
+        if (o.variant_size != null && o.price_num != null && isEligibleAvailability(o.availability) && o.currency === currency) return 0;
+        if (o.variant_size != null && o.price_num != null && isEligibleAvailability(o.availability)) return 1;
+        if (o.variant_size != null && o.price_num != null && o.currency === currency) return 2;
+        if (o.variant_size != null) return 3;
+        return 4;
+    };
+    const price = (o) => (o.variant_size != null && o.price_num != null
+        && (isEligibleAvailability(o.availability) || o.currency === currency) ? Number(o.price_num) : null);
+    return [...list].sort((a, b) => {
+        const d = rank(a) - rank(b);
+        if (d) return d;
+        const pa = price(a), pb = price(b);
+        if (pa != null && pb != null && pa !== pb) return pa - pb;
+        if ((pa == null) !== (pb == null)) return pa == null ? 1 : -1;
+        return newest(a, b);
+    })[0];
+}
 
 function createReads({ store }) {
     const { db } = store;
@@ -65,33 +100,10 @@ function createReads({ store }) {
                                         FROM deal_price_observations o JOIN deal_offer_sources s ON s.id = o.source_id
                                        WHERE o.offer_id IN (SELECT value FROM jsonb_array_elements_text(?::jsonb)) AND s.removed_at IS NULL
                                        ORDER BY o.offer_id, o.source_id, o.observed_at DESC, o.seq DESC
-                                  ), flagged AS (
-                                      SELECT c.*, MAX(CASE WHEN c.variant_size IS NOT NULL THEN 1 ELSE 0 END) OVER (PARTITION BY c.offer_id) AS has_variant,
-                                             CASE WHEN c.availability IS NULL OR c.availability NOT IN ('out_of_stock','discontinued','sold_out') THEN 1 ELSE 0 END AS eligible
-                                        FROM current c
-                                  ), ref AS (
-                                      SELECT f.offer_id, MAX(f.has_variant) AS has_variant,
-                                             COALESCE(
-                                                 (SELECT r.currency FROM flagged r WHERE r.offer_id = f.offer_id AND r.has_variant = 1 AND r.variant_size IS NOT NULL AND r.price_num IS NOT NULL AND r.currency IS NOT NULL AND r.eligible = 1 ORDER BY r.observed_at DESC, r.seq DESC LIMIT 1),
-                                                 (SELECT r.currency FROM flagged r WHERE r.offer_id = f.offer_id AND r.has_variant = 1 AND r.variant_size IS NOT NULL AND r.price_num IS NOT NULL AND r.currency IS NOT NULL ORDER BY r.observed_at DESC, r.seq DESC LIMIT 1)
-                                             ) AS currency
-                                        FROM flagged f GROUP BY f.offer_id
-                                  ), picked AS (
-                                      SELECT DISTINCT ON (f.offer_id) f.offer_id, f.id FROM flagged f JOIN ref r ON r.offer_id = f.offer_id
-                                       ORDER BY f.offer_id,
-                                           CASE WHEN r.has_variant = 1 THEN
-                                               CASE WHEN f.variant_size IS NOT NULL AND f.price_num IS NOT NULL AND f.eligible = 1 AND f.currency = r.currency THEN 0
-                                                    WHEN f.variant_size IS NOT NULL AND f.price_num IS NOT NULL AND f.eligible = 1 THEN 1
-                                                    WHEN f.variant_size IS NOT NULL AND f.price_num IS NOT NULL AND f.currency = r.currency THEN 2
-                                                    WHEN f.variant_size IS NOT NULL THEN 3
-                                                    ELSE 4 END
-                                           ELSE 0 END,
-                                           CASE WHEN r.has_variant = 1 AND f.variant_size IS NOT NULL AND f.price_num IS NOT NULL AND (f.eligible = 1 OR f.currency = r.currency) THEN f.price_num END ASC NULLS LAST,
-                                           f.observed_at DESC, f.seq DESC
                                   )
-                                  SELECT o.*, s.kind AS source_kind, s.ref_service, s.ref_id, s.source_key, s.url AS source_url, s.label AS source_label
-                                    FROM picked p JOIN deal_price_observations o ON o.id = p.id JOIN deal_offer_sources s ON s.id = o.source_id
-                                   ORDER BY p.offer_id`),
+                                  SELECT o.*, s.kind AS source_kind, s.ref_service, s.ref_id, s.source_key, s.url AS source_url, s.label AS source_label, s.variant_size
+                                    FROM current c JOIN deal_price_observations o ON o.id = c.id JOIN deal_offer_sources s ON s.id = o.source_id
+                                   ORDER BY o.offer_id, o.observed_at DESC, o.seq DESC`),
         lastSnapshots: db.prepare(`SELECT DISTINCT ON (offer_id) * FROM deal_hotness_snapshots
                                     WHERE offer_id IN (SELECT value FROM jsonb_array_elements_text(?::jsonb))
                                     ORDER BY offer_id, id DESC`),
@@ -129,22 +141,24 @@ function createReads({ store }) {
     }
 
     /**
-     * The latest observation of each offer in one query, then the group's newest of those (the old LIMIT 1 read, one
-     * query per offer). `lists` is one merge group per page entry; the answer is aligned with it.
+     * Every merge group's current observation in one query (all active sources per offer, then one pick across the
+     * group with the same eligibility/currency rule as latestObservation). `lists` is one merge group per page entry;
+     * the answer is aligned with it.
      */
-    const pickLatest = (ids, byOffer) => {
-        let best = null;
-        for (const id of ids) {
-            const o = byOffer.get(id);
-            if (o && (!best || o.observed_at > best.observed_at || (o.observed_at === best.observed_at && o.seq > best.seq))) best = o;
-        }
-        return best || null;
-    };
     async function latestObservations(lists) {
         const ids = [...new Set(lists.flat())];
         if (!ids.length) return lists.map(() => null);
-        const byOffer = new Map((await q.latestByOffer.all(J(ids))).map((o) => [o.offer_id, o]));
-        return lists.map((list) => pickLatest(list, byOffer));
+        const byOffer = new Map();
+        for (const row of await q.latestByOffer.all(J(ids))) {
+            if (!byOffer.has(row.offer_id)) byOffer.set(row.offer_id, []);
+            byOffer.get(row.offer_id).push(row);
+        }
+        return lists.map((list) => {
+            const picked = pickGroupLatest(list.flatMap((id) => byOffer.get(id) || []));
+            if (!picked) return null;
+            const { variant_size, ...row } = picked;   // internal selection key, not part of the row shape callers receive
+            return row;
+        });
     }
 
     /** Each root's latest snapshot in one query, keyed by offer id. */

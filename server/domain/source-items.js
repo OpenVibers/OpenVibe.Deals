@@ -55,6 +55,7 @@ const { isDeal } = require('./price-trend');
 const CURSOR = 'sources.deals.after';
 const SIZE_SUFFIX = /^(.*?)\s*[-–—|:]\s*Size\s*:?\s*([A-Za-z0-9]+(?:\.[0-9]+)?)\s*$/i;
 const SIZES_LINE = /(?:^|\n\n)Sizes: [^\n]*$/;
+const PART_DROPPED_REASON = 'no longer stated by the source item';
 const escapeLike = (s) => String(s).replace(/[\\%_]/g, (c) => `\\${c}`);
 
 /** A product variant's size and the base product title/handle/URL it belongs to (size variants of one deal). */
@@ -132,7 +133,8 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
     const q = {
         sourceRow: db.prepare("SELECT * FROM deal_offer_sources WHERE kind = 'sources_item' AND ref_service = 'sources' AND ref_id = ? AND ref_part = ?"),
         itemRows: db.prepare("SELECT * FROM deal_offer_sources WHERE kind = 'sources_item' AND ref_service = 'sources' AND ref_id = ? AND removed_at IS NULL"),
-        bumpSource: db.prepare('UPDATE deal_offer_sources SET ref_revision = ?, retrieved_at = ?, label = ?, url = ?, variant_size = ?, updated_at = ? WHERE id = ?'),
+        itemAllRows: db.prepare("SELECT * FROM deal_offer_sources WHERE kind = 'sources_item' AND ref_service = 'sources' AND ref_id = ? ORDER BY created_at, seq"),
+        bumpSource: db.prepare('UPDATE deal_offer_sources SET ref_revision = ?, retrieved_at = ?, label = ?, url = ?, variant_size = ?, removed_at = NULL, removed_reason = NULL, updated_at = ? WHERE id = ?'),
         removeSource: db.prepare('UPDATE deal_offer_sources SET removed_at = ?, removed_reason = ?, updated_at = ? WHERE id = ?'),
         liveSources: db.prepare('SELECT COUNT(*) AS n FROM deal_offer_sources WHERE offer_id = ? AND removed_at IS NULL'),
         offerSourcesLive: db.prepare('SELECT * FROM deal_offer_sources WHERE offer_id = ? AND removed_at IS NULL ORDER BY created_at, seq'),
@@ -145,6 +147,7 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
               AND (lower(o.url_norm) = ? OR lower(o.url_norm) LIKE ? ESCAPE '\\')
             ORDER BY o.seq`),
         otherByUrl: db.prepare('SELECT id FROM deal_offers WHERE url_norm = ? AND id <> ? LIMIT 1'),
+        anyByUrl: db.prepare('SELECT id FROM deal_offers WHERE url_norm = ? LIMIT 1'),
         setOfferText: db.prepare('UPDATE deal_offers SET title = ?, description = ?, updated_at = ? WHERE id = ?'),
         refreshDue: db.prepare(`SELECT s.ref_id, MAX(o.observed_at) AS last FROM deal_offer_sources s
                                   JOIN deal_offers f ON f.id = s.offer_id
@@ -331,6 +334,9 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
         for (const o of rows) {
             if (baseKeyOfUrl(o.url || o.url_norm) !== baseKey) continue;
             if (await isProtectedOffer(o.id)) continue;
+            // An existing SKU link can move to the common product URL only while that URL is free. When a base-URL
+            // collision would leave the SKU link under another variant's price, do not fold into that row.
+            if (o.url_norm !== baseKey && (o.origin !== 'import' || await q.otherByUrl.get(baseKey, o.id))) continue;
             matches.push(o);
         }
         return matches.find((o) => o.url_norm === baseKey) || matches[0] || null;
@@ -368,11 +374,16 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
         const list = candidates(item);
         if (!list.length) return `skipped:${item.kind}`;
         const incomingVerbatim = keepsLinksVerbatim(item.source_key);
+        const allRows = await q.itemAllRows.all(item.id);
+        const maxRevision = allRows.reduce((m, s) => Math.max(m, Number(s.ref_revision) || 0), 0);
+        const newerRevision = Number(item.revision) > maxRevision;
         const wantedParts = new Set(list.map((c) => c.part));
         const droppedOffers = new Set();
-        for (const s of await q.itemRows.all(item.id)) {
-            if (wantedParts.has(s.ref_part || '')) continue;
-            await q.removeSource.run(store.now(), 'no longer stated by the source item', store.now(), s.id);
+        // Reconcile dropped parts only from a strictly newer complete revision: a stale replay must never remove a
+        // current size, and independently removed sources (takedown, moderation) keep their removal.
+        if (newerRevision) for (const s of allRows) {
+            if (s.removed_at || wantedParts.has(s.ref_part || '')) continue;
+            await q.removeSource.run(store.now(), PART_DROPPED_REASON, store.now(), s.id);
             droppedOffers.add(s.offer_id);
         }
         const outcomes = [];
@@ -385,10 +396,20 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
             };
             const existing = await q.sourceRow.get(item.id, c.part);
             if (existing) {
+                const restorable = !!existing.removed_at && existing.removed_reason === PART_DROPPED_REASON
+                    && Number(item.revision) > Number(existing.ref_revision || 0);
+                if (existing.removed_at && !restorable) { outcomes.push('unchanged'); continue; }
                 const advanced = item.revision > (existing.ref_revision || 0) || retrievedAt > (existing.retrieved_at || 0);
-                if (!advanced || existing.removed_at) { outcomes.push('unchanged'); continue; }
+                if (!advanced) { outcomes.push('unchanged'); continue; }
                 const origin = item.revision > (existing.ref_revision || 0) ? 'import' : 'import_refresh';
                 const offer = await reads.get(existing.offer_id);
+                if (restorable && offer && offer.origin === 'import' && offer.status === 'disabled'
+                    && offer.disabled_by === 'svc:deals' && String(offer.disabled_reason || '').startsWith('source item changed:')) {
+                    const now = store.now();
+                    await db.prepare("UPDATE deal_offers SET status = 'active', disabled_at = NULL, disabled_reason = NULL, disabled_by = NULL, updated_at = ? WHERE id = ?").run(now, offer.id);
+                    await offers.logAction('enable', { offerId: offer.id, actor: 'svc:deals', reason: 'source item restated a dropped part', before: { status: offer.status }, after: { status: 'active' } });
+                    offer.status = 'active'; offer.disabled_at = null; offer.disabled_reason = null; offer.disabled_by = null;
+                }
                 const offerProtected = offer ? await isProtectedOffer(offer.id) : false;
                 // A protected (verbatim) deal keeps its exact link and text; an ordinary source may only add its
                 // observation and never refresh its variant text, sizes or URL. A verbatim source may refresh its own
@@ -433,6 +454,10 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
                 const sameProtected = dupProtected && incomingVerbatim
                     && dup.url === (c.sourceUrl || item.canonical_url) && dup.title === String(c.title).slice(0, 200);
                 if (dupProtected ? !sameProtected : incomingVerbatim) dup = null;
+                if (dup && c.variant) {
+                    const baseKey = urlKey(c.variant.baseUrl);
+                    if (dup.url_norm !== baseKey && (dup.origin !== 'import' || await q.otherByUrl.get(baseKey, dup.id))) dup = null;
+                }
             }
             if (dup) {
                 const s = await offers.ensureSource(dup.id, src);
@@ -457,8 +482,15 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
                 outcomes.push('attached');
                 continue;
             }
+            // A base-URL collision means a folded row cannot own the common product link: create it on its own
+            // priced source link instead so the URL shown always matches the price's source.
+            let createUrl = c.url;
+            if (c.variant) {
+                const baseKey = urlKey(c.variant.baseUrl);
+                if (await q.anyByUrl.get(baseKey)) createUrl = c.sourceUrl || c.url;
+            }
             const made = await offers.createImported({
-                url: c.url, title: String(c.title).slice(0, 200),
+                url: createUrl, title: String(c.title).slice(0, 200),
                 description: c.variant ? withSizes(c.description, [c.variant.size]) : c.description,
                 product_id: productId, category: c.category,
                 store_name: c.store_name, seller: c.seller, expires_at: c.expires_at != null && c.expires_at > store.now() ? c.expires_at : null,

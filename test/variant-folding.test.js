@@ -272,6 +272,126 @@ const { sourceItem } = require('./helpers/mocks');
         assert.deepStrictEqual([json.latest_observation.price, json.latest_observation.currency], ['70.00', 'USD']);
     });
 
+
+    await check('stale revisions cannot remove current sizes; a newer restock restores dropped ones and keeps moderation removals', async () => {
+        const base = 'https://restock.example/products/jacket';
+        const item = (rev, offers, retrievedAt) => sourceItem({ id: 'itm_01K5AAAAAAAAAAAAAAAAAAAAN1', kind: 'product', title: 'Restock Jacket', url: base,
+            revision: rev, retrievedAt, fields: { offers } });
+        const M = { price: '100.00', currency: 'USD', availability: 'InStock', url: `${base}?size=M` };
+        const S = { price: '40.00', currency: 'USD', availability: 'InStock', url: `${base}?size=S` };
+        t.sources.put(item(5, [M, S], T0 - HOUR));
+        let out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { created: 1, attached: 1 }, JSON.stringify(out));
+        let deal = (await byStore('restock.example'))[0];
+        assert.match(deal.description, /Sizes: M, S/);
+
+        // Revision 6 drops S.
+        t.sources.put(item(6, [M], T0 - HOUR + 1000));
+        out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { updated: 1 }, JSON.stringify(out));
+        let rows = await t.ctx.store.db.prepare('SELECT ref_part, removed_at, removed_reason, ref_revision FROM deal_offer_sources WHERE offer_id = ? ORDER BY ref_part').all(deal.id);
+        assert.ok(rows.some((r) => /size=S$/.test(r.ref_part) && r.removed_at != null && r.removed_reason === 'no longer stated by the source item'));
+        const activeAfterDrop = rows.filter((r) => r.removed_at == null).length;
+        assert.strictEqual(activeAfterDrop, 1);
+        deal = await t.ctx.reads.get(deal.id);
+        assert.match(deal.description, /Sizes: M$/);
+
+        // A stale replay of revision 5 (still naming S) must neither remove M nor resurrect or remove anything.
+        t.sources.put(item(5, [M, S], T0 - HOUR - 1000));
+        out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { unchanged: 2 }, JSON.stringify(out));
+        rows = await t.ctx.store.db.prepare('SELECT ref_part, removed_at FROM deal_offer_sources WHERE offer_id = ? ORDER BY ref_part').all(deal.id);
+        assert.strictEqual(rows.filter((r) => r.removed_at == null).length, 1, 'the current size is still active after the stale replay');
+        deal = (await byStore('restock.example'))[0];
+        assert.match(deal.description, /Sizes: M$/);
+
+        // Revision 7 restores S: the auto-dropped row comes back and the price uses it again.
+        t.sources.put(item(7, [M, S], T0 - HOUR + 2000));
+        out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { updated: 2 }, JSON.stringify(out));
+        rows = await t.ctx.store.db.prepare('SELECT ref_part, removed_at FROM deal_offer_sources WHERE offer_id = ? ORDER BY ref_part').all(deal.id);
+        assert.strictEqual(rows.filter((r) => r.removed_at == null).length, 2, 'the restocked size is active again');
+        deal = (await byStore('restock.example'))[0];
+        assert.match(deal.description, /Sizes: M, S/);
+        assert.strictEqual((await t.offerJson(deal.slug)).latest_observation.price, '40.00');
+
+        // An independently removed source (moderation/takedown) is never restored by a later revision.
+        await t.ctx.store.db.prepare("UPDATE deal_offer_sources SET removed_at = ?, removed_reason = 'moderation removal' WHERE offer_id = ? AND ref_part LIKE '%size=S'").run(T0, deal.id);
+        t.sources.put(item(8, [M, S], T0 - HOUR + 3000));
+        out = await t.ctx.importer.pull();
+        assert.ok(out.outcomes.updated === 1, JSON.stringify(out));
+        const mRow = await t.ctx.store.db.prepare("SELECT removed_at FROM deal_offer_sources WHERE offer_id = ? AND ref_part LIKE '%size=S'").get(deal.id);
+        assert.ok(mRow.removed_at != null, 'a moderation removal stays removed');
+    });
+
+    await check('merged detail and batch/feed reads pick the same eligible comparable offer', async () => {
+        const source = (id, title, url, price, availability, retrievedAt) => sourceItem({ id, kind: 'product', title, url, retrievedAt,
+            fields: { offers: [{ price, currency: 'USD', availability, url: `${url}?size=M` }] } });
+        const dom = 'mergefeed.example';
+        t.sources.put(source('itm_01K5AAAAAAAAAAAAAAAAAAAAP1', 'Soldout Jacket', `https://${dom}/products/a`, '50.00', 'SoldOut', T0));
+        t.sources.put(source('itm_01K5AAAAAAAAAAAAAAAAAAAAP2', 'Available Jacket', `https://${dom}/products/b`, '80.00', 'InStock', T0 - HOUR));
+        const out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { created: 2 }, JSON.stringify(out));
+        const rows = await byStore(dom);
+        const a = rows.find((r) => r.title === 'Soldout Jacket');
+        const b = rows.find((r) => r.title === 'Available Jacket');
+        assert.ok(a && b);
+        await t.ctx.store.db.prepare('UPDATE deal_offers SET merged_into = ? WHERE id = ?').run(a.id, b.id);
+        const detail = await t.offerJson(a.slug);
+        assert.deepStrictEqual([detail.latest_observation.price, detail.latest_observation.currency], ['80.00', 'USD'], 'detail read picks the eligible offer');
+        const batch = await t.ctx.reads.latestObservations([[a.id, b.id]]);
+        assert.deepStrictEqual([batch[0].price, batch[0].currency], ['80.00', 'USD'], 'batched feed read picks the same eligible offer');
+        const [view] = await t.ctx.publication.offerViews([a]);
+        assert.deepStrictEqual([view.latest.price, view.latest.currency], ['80.00', 'USD'], 'a card/feed view uses the batched read');
+        const [card] = await t.ctx.publication.cardViews([a]);
+        assert.deepStrictEqual([card.latest.price, card.latest.currency], ['80.00', 'USD']);
+    });
+
+    await check('sold-out observations stay in raw history but do not drive badges or alerts', async () => {
+        const watcher = t.network.addUser('signalswatcher');
+        await t.get('/watches', { as: watcher, form: { kind: 'keyword', query: 'Signals Gadget' } });
+        await t.get('/watches', { as: watcher, form: { kind: 'price_below', query: 'Signals Gadget', max_price: '60', currency: 'USD' } });
+        const before = (await t.events('deals.watch.matched')).length;
+        t.sources.put(sourceItem({ id: 'itm_01K5AAAAAAAAAAAAAAAAAAAAQ1', title: 'Signals Gadget', url: 'https://signals.example/gadget',
+            retrievedAt: T0 - HOUR, fields: { price: '40.00', currency: 'USD', availability: 'SoldOut', list_price: '80.00' } }));
+        await t.ctx.importer.pull();
+        const offer = await t.ctx.store.db.prepare("SELECT * FROM deal_offers WHERE url = 'https://signals.example/gadget'").get();
+        assert.ok(offer);
+        assert.strictEqual(offer.deal_reason, null, 'a sold-out price does not create a list-price or price-drop badge');
+        assert.strictEqual((await t.ctx.store.db.prepare('SELECT COUNT(*) AS n FROM deal_price_observations WHERE offer_id = ?').get(offer.id)).n, 1, 'raw history keeps the observation');
+        assert.strictEqual((await t.events('deals.watch.matched')).length, before, 'no watcher alert fires for a sold-out observation');
+
+        // A later eligible observation of the same item still alerts and keeps its raw history beside the sold-out one.
+        t.clock.advance(HOUR);
+        t.sources.put(sourceItem({ id: 'itm_01K5AAAAAAAAAAAAAAAAAAAAQ1', title: 'Signals Gadget', url: 'https://signals.example/gadget',
+            revision: 2, retrievedAt: t.clock.now(), fields: { price: '40.00', currency: 'USD', availability: 'InStock' } }));
+        await t.ctx.importer.pull();
+        assert.ok((await t.events('deals.watch.matched')).length > before, 'an eligible observation still alerts');
+        assert.strictEqual((await t.ctx.store.db.prepare('SELECT COUNT(*) AS n FROM deal_price_observations WHERE offer_id = ?').get(offer.id)).n, 2);
+    });
+
+    await check('a base-URL collision keeps each row on its priced source link instead of attaching a variant mismatch', async () => {
+        const base = 'https://collision.example/products/jacket';
+        // Another offer (different seller) already owns the common base URL.
+        await t.submit(t.network.addUser('collisionposter'), { url: base, title: 'Collision Jacket elsewhere', price: '99', currency: 'USD' });
+        const mk = (id, size, price) => sourceItem({ id, kind: 'product', title: 'Collision Jacket', url: base, retrievedAt: T0 - HOUR,
+            fields: { offers: [{ price, currency: 'USD', availability: 'InStock', url: `${base}?size=${size}`, seller: 'Collision Shop' }] } });
+        t.sources.put(mk('itm_01K5AAAAAAAAAAAAAAAAAAAAR1', 'L', '30.00'));
+        let out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { created: 1 }, JSON.stringify(out));
+        t.sources.put(mk('itm_01K5AAAAAAAAAAAAAAAAAAAAR2', 'S', '20.00'));
+        out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { created: 1 }, JSON.stringify(out), 'the second variant does not fold onto a SKU link that cannot move to the base URL');
+        const rows = await t.ctx.store.db.prepare("SELECT o.* FROM deal_offers o JOIN deal_stores st ON st.id = o.store_id WHERE st.domain = 'collision.example' AND o.seller = 'Collision Shop' ORDER BY o.url").all();
+        assert.strictEqual(rows.length, 2);
+        assert.deepStrictEqual(rows.map((r) => r.url).sort(), [`${base}?size=L`, `${base}?size=S`].sort());
+        for (const row of rows) {
+            const json = await t.offerJson(row.slug);
+            assert.match(row.url, /size=[LS]$/);
+            assert.ok(json.sources.every((s) => /size=[LS]$/.test(s.url)), 'the displayed source link matches the priced variant');
+        }
+    });
+
     await t.close();
     done();
 })().catch((e) => { console.error(e); process.exit(1); });

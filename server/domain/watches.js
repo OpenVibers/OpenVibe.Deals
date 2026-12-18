@@ -21,7 +21,7 @@
  * Deals never emails: deals.watch.matched is an internal event for OpenVibe.Network's notification
  * consumer (future work).
  */
-const { ApiError, newId, text, tokens, parseAmount, parseCurrency, iso } = require('./values');
+const { ApiError, newId, text, tokens, parseAmount, parseCurrency, iso, isEligibleAvailability } = require('./values');
 
 const KINDS = ['keyword', 'product', 'price_below', 'search'];
 
@@ -129,6 +129,8 @@ function createWatches({ config, store, reads, catalog, publication, outbox, sha
      * selection reads it (server/domain/offers.js recordObservation).
      */
     async function onObservation(obs) {
+        // Sold-out/out-of-stock observations stay in history but never trigger live alerts.
+        if (!isEligibleAvailability(obs.availability)) return [];
         const offer = await reads.get(obs.offer_id);
         const v = await publication.offerView(offer);
         if (v.root.status !== 'active') return [];
