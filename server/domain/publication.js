@@ -73,7 +73,14 @@ function createPublication({ config, store, reads, catalog }) {
         const tally = await reads.tally(ids);
         const snap = pre ? pre.snap : await reads.lastSnapshot(root.id);
         const sources = await reads.sources(ids);
-        const observations = await reads.observations(ids);
+        const allObservations = await reads.observations(ids);
+        // A folded variant deal shows one displayed variant (latestObservation picked it): its chart/history follow
+        // that displayed size's own observations, never mixing different sizes into one price line.
+        const variantGroup = sources.some((s) => s.variant_size != null);
+        const displayedSourceId = latest && latest.source_id ? latest.source_id : null;
+        const observations = variantGroup
+            ? (displayedSourceId ? allObservations.filter((o) => o.source_id === displayedSourceId) : [])
+            : allObservations;
         return {
             root,
             ids,

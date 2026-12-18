@@ -21,7 +21,7 @@
  * Deals never emails: deals.watch.matched is an internal event for OpenVibe.Network's notification
  * consumer (future work).
  */
-const { ApiError, newId, text, tokens, parseAmount, parseCurrency, iso } = require('./values');
+const { ApiError, newId, text, tokens, parseAmount, parseCurrency, iso, isEligibleAvailability } = require('./values');
 
 const KINDS = ['keyword', 'product', 'price_below', 'search'];
 
@@ -122,6 +122,24 @@ function createWatches({ config, store, reads, catalog, publication, outbox, sha
         return false;
     }
 
+    /** Side-effect-free: does this exact observation match any active price_below watch (same rules as below)? */
+    async function priceBelowMatches(obs) {
+        if (!obs || !isEligibleAvailability(obs.availability)) return false;
+        const offer = await reads.get(obs.offer_id);
+        if (!offer) return false;
+        const v = await publication.offerView(offer);
+        if (v.root.status !== 'active') return false;
+        if (store.now() - obs.observed_at > config.freshnessMs) return false;
+        const words = offerText(v);
+        for (const w of await q.active.all()) {
+            if (w.kind !== 'price_below') continue;
+            if (obs.observed_by && obs.observed_by === w.subject) continue;
+            if (v.root.submitted_by && v.root.submitted_by === w.subject && obs.origin === 'community') continue;
+            if (matches(w, v, obs, words)) return true;
+        }
+        return false;
+    }
+
     /**
      * Inside the observation's transaction. Returns the envelopes emitted; the array's
      * priceBelowMatched says whether any active price_below watch matched this observation (even
@@ -129,6 +147,8 @@ function createWatches({ config, store, reads, catalog, publication, outbox, sha
      * selection reads it (server/domain/offers.js recordObservation).
      */
     async function onObservation(obs) {
+        // Sold-out/out-of-stock observations stay in history but never trigger live alerts.
+        if (!isEligibleAvailability(obs.availability)) return [];
         const offer = await reads.get(obs.offer_id);
         const v = await publication.offerView(offer);
         if (v.root.status !== 'active') return [];
@@ -175,7 +195,7 @@ function createWatches({ config, store, reads, catalog, publication, outbox, sha
         };
     }
 
-    return { create, remove, view, mustView, onObservation, list: async (subject) => await q.listFor.all(subject), get: async (id) => await q.get.get(id), dto, KINDS };
+    return { create, remove, view, mustView, onObservation, priceBelowMatches, list: async (subject) => await q.listFor.all(subject), get: async (id) => await q.get.get(id), dto, KINDS };
 }
 
 module.exports = { createWatches, KINDS };

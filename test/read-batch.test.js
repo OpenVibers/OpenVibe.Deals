@@ -25,7 +25,7 @@ const { boot, check, done } = require('./helpers/boot');
     const seen = { latest: 0, snapshots: 0 };
     const query = db.query.bind(db);
     db.query = (text, values) => {
-        if (/DISTINCT ON \(o\.offer_id\)/.test(text)) seen.latest++;
+        if (/DISTINCT ON \(o\.offer_id/.test(text)) seen.latest++;
         else if (/DISTINCT ON \(offer_id\)/.test(text)) seen.snapshots++;
         return query(text, values);
     };
