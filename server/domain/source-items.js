@@ -132,10 +132,11 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
     const q = {
         sourceRow: db.prepare("SELECT * FROM deal_offer_sources WHERE kind = 'sources_item' AND ref_service = 'sources' AND ref_id = ? AND ref_part = ?"),
         itemRows: db.prepare("SELECT * FROM deal_offer_sources WHERE kind = 'sources_item' AND ref_service = 'sources' AND ref_id = ? AND removed_at IS NULL"),
-        bumpSource: db.prepare('UPDATE deal_offer_sources SET ref_revision = ?, retrieved_at = ?, label = COALESCE(?, label), variant_size = COALESCE(?, variant_size), updated_at = ? WHERE id = ?'),
+        bumpSource: db.prepare('UPDATE deal_offer_sources SET ref_revision = ?, retrieved_at = ?, label = ?, url = ?, variant_size = ?, updated_at = ? WHERE id = ?'),
         removeSource: db.prepare('UPDATE deal_offer_sources SET removed_at = ?, removed_reason = ?, updated_at = ? WHERE id = ?'),
         liveSources: db.prepare('SELECT COUNT(*) AS n FROM deal_offer_sources WHERE offer_id = ? AND removed_at IS NULL'),
         offerSourcesLive: db.prepare('SELECT * FROM deal_offer_sources WHERE offer_id = ? AND removed_at IS NULL ORDER BY created_at, seq'),
+        offerSourceKeys: db.prepare('SELECT DISTINCT source_key FROM deal_offer_sources WHERE offer_id = ?'),
         // Variant groups are matched by the verified product URL path + seller in the same store; titles alone never group
         // distinct products. The exact common-product URL wins over legacy size-SKU URLs in the same group.
         variantOffers: db.prepare(`SELECT o.* FROM deal_offers o JOIN deal_stores st ON st.id = o.store_id
@@ -285,13 +286,21 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
         return [...(category != null ? ['category'] : []), ...(pick != null ? ['staff_pick'] : [])];
     }
 
+    /** True when any source on the offer has a verbatim-link policy (its listing text/link must never be rewritten). */
+    async function isProtectedOffer(offerId) {
+        const rows = await q.offerSourceKeys.all(offerId);
+        return rows.some((r) => keepsLinksVerbatim(r.source_key));
+    }
+
     /** Keep a folded product variant deal titled by its base product and listing every active variant size. */
     async function updateVariantText(offer, c) {
-        if (!c.variant || !offer || offer.origin !== 'import') return [];
+        if (!offer || offer.origin !== 'import' || await isProtectedOffer(offer.id)) return [];
         const active = await q.offerSourcesLive.all(offer.id);
         const sizes = sortedSizes(active.map(sourceSize));
-        const title = String(c.title || offer.title).slice(0, 200);
-        const description = sizes.length ? withSizes(stripSizes(offer.description || c.description || ''), sizes) : offer.description;
+        let description = offer.description;
+        if (sizes.length) description = withSizes(stripSizes(offer.description || c.description || ''), sizes);
+        else if (SIZES_LINE.test(String(offer.description || ''))) description = stripSizes(offer.description) || null;
+        const title = c.variant ? String(c.title || offer.title).slice(0, 200) : offer.title;
         const changed = [];
         if (title && title !== offer.title) changed.push('title');
         if ((description || null) !== (offer.description || null)) changed.push('description');
@@ -301,7 +310,7 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
 
     /** Recompute a folded deal's listed sizes from its active sources after a refresh or removal. */
     async function refreshOfferSizes(offer) {
-        if (!offer || offer.origin !== 'import') return [];
+        if (!offer || offer.origin !== 'import' || await isProtectedOffer(offer.id)) return [];
         const active = await q.offerSourcesLive.all(offer.id);
         const sizes = sortedSizes(active.map(sourceSize));
         let description = offer.description;
@@ -318,8 +327,36 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
         const baseKey = urlKey(c.variant.baseUrl);
         const pathKey = baseKey.split('?')[0].toLowerCase();
         const rows = await q.variantOffers.all(domainOf(c.variant.baseUrl), c.seller || null, pathKey, escapeLike(pathKey) + '?%');
-        const matches = rows.filter((o) => baseKeyOfUrl(o.url || o.url_norm) === baseKey);
+        const matches = [];
+        for (const o of rows) {
+            if (baseKeyOfUrl(o.url || o.url_norm) !== baseKey) continue;
+            if (await isProtectedOffer(o.id)) continue;
+            matches.push(o);
+        }
         return matches.find((o) => o.url_norm === baseKey) || matches[0] || null;
+    }
+
+    /** Reconcile offers of items removed by a new revision: disable empty ones and refresh their sizes. */
+    async function reconcileDroppedOffers(offerIds, reason) {
+        for (const id of offerIds) {
+            const offer = await reads.get(id);
+            if (!offer) continue;
+            const changed = [];
+            if (offer.origin === 'import' && offer.status !== 'disabled' && (await q.liveSources.get(id)).n === 0) {
+                const now = store.now();
+                await db.prepare("UPDATE deal_offers SET status = 'disabled', disabled_at = ?, disabled_reason = ?, disabled_by = 'svc:deals', updated_at = ? WHERE id = ?")
+                    .run(now, `source item changed: ${reason}`, now, id);
+                await offers.logAction('disable', { offerId: id, actor: 'svc:deals', reason: `source item changed: ${reason}`, before: { status: offer.status }, after: { status: 'disabled' } });
+                changed.push('status');
+            }
+            for (const k of await refreshOfferSizes(await reads.get(id))) if (!changed.includes(k)) changed.push(k);
+            const after = await reads.get(id);
+            if (changed.length || offer.description !== after.description) {
+                const keys = changed.length ? changed : ['description'];
+                await indexing.emitOffer('deals.offer.updated', after, { actor: 'svc:deals', extra: { changed: keys, source_parts_reconciled: true } });
+                await indexing.reindex(after);
+            }
+        }
     }
 
     /** One item, inside the caller's transaction (the chassis' per-item savepoint). */
@@ -330,6 +367,14 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
         if (!Number.isFinite(retrievedAt)) return 'skipped:no_observation_time';
         const list = candidates(item);
         if (!list.length) return `skipped:${item.kind}`;
+        const incomingVerbatim = keepsLinksVerbatim(item.source_key);
+        const wantedParts = new Set(list.map((c) => c.part));
+        const droppedOffers = new Set();
+        for (const s of await q.itemRows.all(item.id)) {
+            if (wantedParts.has(s.ref_part || '')) continue;
+            await q.removeSource.run(store.now(), 'no longer stated by the source item', store.now(), s.id);
+            droppedOffers.add(s.offer_id);
+        }
         const outcomes = [];
         for (const c of list) {
             const src = {
@@ -343,22 +388,31 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
                 const advanced = item.revision > (existing.ref_revision || 0) || retrievedAt > (existing.retrieved_at || 0);
                 if (!advanced || existing.removed_at) { outcomes.push('unchanged'); continue; }
                 const origin = item.revision > (existing.ref_revision || 0) ? 'import' : 'import_refresh';
-                await q.bumpSource.run(Math.max(item.revision, existing.ref_revision || 0), Math.max(retrievedAt, existing.retrieved_at || 0), item.title,
-                    c.variant ? String(c.variant.size).slice(0, 80) : null, store.now(), existing.id);
-                const obs = await offers.recordObservation(existing.offer_id, existing.id, c.obs, { origin, observedAt: retrievedAt, sourceRevision: item.revision });
                 const offer = await reads.get(existing.offer_id);
+                const offerProtected = offer ? await isProtectedOffer(offer.id) : false;
+                // A protected (verbatim) deal keeps its exact link and text; an ordinary source may only add its
+                // observation and never refresh its variant text, sizes or URL. A verbatim source may refresh its own
+                // non-variant fields (seller, expiry, labels) as before.
+                const canMutateListing = !offerProtected || (incomingVerbatim && keepsLinksVerbatim(existing.source_key));
+                const nextSize = canMutateListing ? (c.variant ? String(c.variant.size).slice(0, 80) : null) : existing.variant_size;
+                const nextUrl = canMutateListing ? src.url : existing.url;
+                await q.bumpSource.run(Math.max(item.revision, existing.ref_revision || 0), Math.max(retrievedAt, existing.retrieved_at || 0), item.title,
+                    nextUrl, nextSize, store.now(), existing.id);
+                const obs = await offers.recordObservation(existing.offer_id, existing.id, c.obs, { origin, observedAt: retrievedAt, sourceRevision: item.revision });
                 const changed = ['observation'];
-                if (await applyImage(existing.offer_id, c.image)) changed.push('image');
-                if (origin === 'import' && c.seller && offer.origin === 'import' && c.seller !== offer.seller) {
-                    await db.prepare('UPDATE deal_offers SET seller = ?, updated_at = ? WHERE id = ?').run(c.seller, store.now(), offer.id);
-                    changed.push('seller');
+                if (canMutateListing) {
+                    if (await applyImage(existing.offer_id, c.image)) changed.push('image');
+                    if (origin === 'import' && c.seller && offer.origin === 'import' && c.seller !== offer.seller) {
+                        await db.prepare('UPDATE deal_offers SET seller = ?, updated_at = ? WHERE id = ?').run(c.seller, store.now(), offer.id);
+                        changed.push('seller');
+                    }
+                    if (origin === 'import' && c.expires_at && offer.status === 'active' && offer.origin === 'import' && c.expires_at !== offer.expires_at) {
+                        await db.prepare('UPDATE deal_offers SET expires_at = ?, updated_at = ? WHERE id = ?').run(c.expires_at, store.now(), offer.id);
+                        changed.push('expires_at');
+                    }
+                    if (origin === 'import' && offer.origin === 'import') changed.push(...await applyLabels(offer, c));
+                    for (const k of await updateVariantText(offer, c)) if (!changed.includes(k)) changed.push(k);
                 }
-                if (origin === 'import' && c.expires_at && offer.status === 'active' && offer.origin === 'import' && c.expires_at !== offer.expires_at) {
-                    await db.prepare('UPDATE deal_offers SET expires_at = ?, updated_at = ? WHERE id = ?').run(c.expires_at, store.now(), offer.id);
-                    changed.push('expires_at');
-                }
-                if (origin === 'import' && offer.origin === 'import') changed.push(...await applyLabels(offer, c));
-                for (const k of await updateVariantText(offer, c)) if (!changed.includes(k)) changed.push(k);
                 // Anything else the observation moved on the offer (price, product) is named too, so consumers never miss a field.
                 const after = await reads.get(offer.id);
                 for (const k of ['product_id', 'title', 'status']) if (after && offer && after[k] !== offer[k] && !changed.includes(k)) changed.push(k);
@@ -371,7 +425,15 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
             if (c.product) {
                 try { productId = (await catalog.resolve(c.product, { source: 'import', actor: 'svc:deals' })).product.id; } catch { productId = null; }
             }
-            const dup = c.variant ? await findVariantDeal(c) : await offers.findByUrl(c.url);
+            let dup = c.variant ? await findVariantDeal(c) : await offers.findByUrl(c.url);
+            if (dup) {
+                const dupProtected = await isProtectedOffer(dup.id);
+                // Enforce source policy on the target too: ordinary variants never fold into a verbatim deal, and a
+                // verbatim source never folds into an ordinary deal. Two verbatim sources share only an exact statement.
+                const sameProtected = dupProtected && incomingVerbatim
+                    && dup.url === (c.sourceUrl || item.canonical_url) && dup.title === String(c.title).slice(0, 200);
+                if (dupProtected ? !sameProtected : incomingVerbatim) dup = null;
+            }
             if (dup) {
                 const s = await offers.ensureSource(dup.id, src);
                 const obs = await offers.recordObservation(dup.id, s.id, c.obs, { origin: 'import', observedAt: retrievedAt, sourceRevision: item.revision });
@@ -405,6 +467,7 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
             if (c.staff_pick != null) await applyLabels(made, { staff_pick: c.staff_pick });
             outcomes.push('created');
         }
+        if (droppedOffers.size) await reconcileDroppedOffers(droppedOffers, 'part no longer stated');
         return outcomes.join(',');
     }
 

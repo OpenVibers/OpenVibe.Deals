@@ -153,6 +153,125 @@ const { sourceItem } = require('./helpers/mocks');
         assert.ok(!/\n\nSizes:/.test(rows[0].description || ''), 'no sizes line is injected into a verbatim source');
     });
 
+
+    await check('an ordinary variant never folds into or rewrites a protected verbatim deal; size refreshes stay protected', async () => {
+        const raw = 'https://www.dealnews.com/products/buds/2.html?iref=rss&size=10';
+        t.sources.put(sourceItem({ id: 'itm_01K5AAAAAAAAAAAAAAAAAAAAJ1', sourceKey: 'dealnews-daily', kind: 'offer',
+            title: 'Noise Cancelling Buds - Size 10', url: raw, retrievedAt: T0 - HOUR,
+            fields: { price: '49.00', currency: 'USD', seller: 'Best Buy' } }));
+        await t.ctx.importer.pull();
+        const protectedDeal = await t.ctx.store.db.prepare("SELECT o.* FROM deal_offers o JOIN deal_stores st ON st.id = o.store_id WHERE st.domain = 'dealnews.com' AND o.url = ?").get(raw);
+        assert.ok(protectedDeal);
+        assert.ok(!/\n\nSizes:/.test(protectedDeal.description || ''));
+
+        // An ordinary variant with the same product URL (base key) must create its own deal, not attach/rewrite.
+        t.sources.put(sourceItem({ id: 'itm_01K5AAAAAAAAAAAAAAAAAAAAJ2', kind: 'offer',
+            title: 'Noise Cancelling Buds - Size 10', url: raw, retrievedAt: T0 - HOUR,
+            fields: { price: '39.00', currency: 'USD', seller: 'Best Buy' } }));
+        let s = await t.ctx.importer.pull();
+        assert.deepStrictEqual(s.outcomes, { created: 1 }, JSON.stringify(s));
+        const untouched = await t.ctx.store.db.prepare('SELECT * FROM deal_offers WHERE id = ?').get(protectedDeal.id);
+        assert.deepStrictEqual([untouched.title, untouched.url, untouched.description],
+            [protectedDeal.title, protectedDeal.url, protectedDeal.description], 'the verbatim deal is untouched');
+        assert.ok(!/\n\nSizes:/.test(untouched.description || ''));
+        const protectedSources = await t.ctx.store.db.prepare('SELECT * FROM deal_offer_sources WHERE offer_id = ?').all(protectedDeal.id);
+        assert.deepStrictEqual(protectedSources.map((x) => x.source_key), ['dealnews-daily']);
+        assert.strictEqual((await t.ctx.store.db.prepare("SELECT COUNT(*) AS n FROM deal_price_observations WHERE offer_id = ?").get(protectedDeal.id)).n, 1, 'no ordinary observation lands on it');
+        const variantDeal = await t.ctx.store.db.prepare("SELECT o.* FROM deal_offers o JOIN deal_stores st ON st.id = o.store_id WHERE st.domain = 'dealnews.com' AND o.url = ?").get('https://www.dealnews.com/products/buds/2.html?iref=rss');
+        assert.ok(variantDeal && variantDeal.id !== protectedDeal.id);
+        assert.match(variantDeal.description, /Sizes: 10$/);
+
+        // Even an already-attached ordinary source (legacy) refreshing with a new size must not rewrite the verbatim
+        // deal's title, link, size list or stored size.
+        const legacyRaw = 'https://www.dealnews.com/products/buds/3.html?iref=rss&size=10';
+        t.sources.put(sourceItem({ id: 'itm_01K5AAAAAAAAAAAAAAAAAAAAJ3', sourceKey: 'dealnews-daily', kind: 'offer',
+            title: 'Buds Three - Size 10', url: legacyRaw, retrievedAt: T0 - HOUR,
+            fields: { price: '59.00', currency: 'USD', seller: 'Best Buy' } }));
+        await t.ctx.importer.pull();
+        const legacyProtected = await t.ctx.store.db.prepare("SELECT o.* FROM deal_offers o JOIN deal_stores st ON st.id = o.store_id WHERE st.domain = 'dealnews.com' AND o.url = ?").get(legacyRaw);
+        assert.ok(legacyProtected);
+        await t.ctx.store.db.prepare(`INSERT INTO deal_offer_sources (id, offer_id, kind, ref_service, ref_type, ref_id, ref_part, ref_revision, source_key, url, label, retrieved_at, variant_size, created_at, updated_at)
+            VALUES (?, ?, 'sources_item', 'sources', 'item', ?, '', 1, 'shop-jsonld', ?, 'Buds Three - Size 10', ?, '10', ?, ?)`)
+            .run('dos_01K5AAAAAAAAAAAAAAAAAAAAJ4', legacyProtected.id, 'itm_01K5AAAAAAAAAAAAAAAAAAAAJ4', legacyRaw, T0 - HOUR, T0, T0);
+        t.sources.put(sourceItem({ id: 'itm_01K5AAAAAAAAAAAAAAAAAAAAJ4', kind: 'offer',
+            title: 'Buds Three - Size 10', url: legacyRaw, retrievedAt: T0 - HOUR, revision: 2,
+            fields: { price: '55.00', currency: 'USD', seller: 'Best Buy' } }));
+        await t.ctx.importer.pull();
+        const stillProtected = await t.ctx.store.db.prepare('SELECT * FROM deal_offers WHERE id = ?').get(legacyProtected.id);
+        assert.deepStrictEqual([stillProtected.title, stillProtected.url, stillProtected.description],
+            [legacyProtected.title, legacyProtected.url, legacyProtected.description]);
+        const legacyRow = await t.ctx.store.db.prepare("SELECT variant_size, url FROM deal_offer_sources WHERE ref_id = 'itm_01K5AAAAAAAAAAAAAAAAAAAAJ4'").get();
+        assert.deepStrictEqual([legacyRow.variant_size, legacyRow.url], ['10', legacyRaw], 'size and URL are not rewritten on a protected deal');
+    });
+
+    await check('a new revision drops removed parts and clears obsolete size/URL fields from the listing and price', async () => {
+        const base = 'https://drop.example/products/boot';
+        const mk = (rev, offers, retrievedAt) => sourceItem({ id: 'itm_01K5AAAAAAAAAAAAAAAAAAAAK1', kind: 'product', title: 'Dropped Size Boot', url: base, revision: rev,
+            retrievedAt, fields: { offers } });
+        t.sources.put(mk(1, [
+            { price: '40.00', currency: 'USD', availability: 'InStock', url: `${base}?size=S` },
+            { price: '100.00', currency: 'USD', availability: 'InStock', url: `${base}?size=M` },
+        ], T0 - HOUR));
+        let s = await t.ctx.importer.pull();
+        assert.deepStrictEqual(s.outcomes, { created: 1, attached: 1 }, JSON.stringify(s));
+        let rows = await byStore('drop.example');
+        assert.strictEqual(rows.length, 1);
+        assert.match(rows[0].description, /Sizes: M, S/);
+        assert.strictEqual((await t.offerJson(rows[0].slug)).latest_observation.price, '40.00');
+
+        t.sources.put(mk(2, [{ price: '100.00', currency: 'USD', availability: 'InStock', url: `${base}?size=M` }], T0 - HOUR + 1000));
+        s = await t.ctx.importer.pull();
+        assert.deepStrictEqual(s.outcomes, { updated: 1 }, JSON.stringify(s));
+        rows = await byStore('drop.example');
+        const sources = await t.ctx.store.db.prepare('SELECT ref_part, removed_at, variant_size FROM deal_offer_sources WHERE offer_id = ? ORDER BY ref_part').all(rows[0].id);
+        assert.strictEqual(sources.filter((x) => x.removed_at == null).length, 1, 'the dropped size source is no longer active');
+        assert.ok(sources.some((x) => /size=S$/.test(x.ref_part) && x.removed_at != null), 'the dropped part is marked removed');
+        assert.match(rows[0].description, /Sizes: M$/);
+        assert.ok(!/Sizes:.*\bS\b/.test(rows[0].description));
+        assert.strictEqual((await t.offerJson(rows[0].slug)).latest_observation.price, '100.00', 'the removed size no longer wins the price');
+
+        // Clearing a size on an existing single-offer source clears the stored size and URL and removes the sizes line.
+        const clearedUrl = 'https://cleared.example/lamp';
+        t.sources.put(sourceItem({ id: 'itm_01K5AAAAAAAAAAAAAAAAAAAAK2', kind: 'offer', title: 'Cleared Size Lamp',
+            url: clearedUrl, retrievedAt: T0 - HOUR, fields: { url: `${clearedUrl}?size=X`, price: '20.00', currency: 'USD', seller: 'Lamp Shop' } }));
+        s = await t.ctx.importer.pull();
+        assert.deepStrictEqual(s.outcomes, { created: 1 }, JSON.stringify(s));
+        let cleared = (await byStore('cleared.example'))[0];
+        assert.match(cleared.description, /Sizes: X$/);
+        let saved = await t.ctx.store.db.prepare("SELECT variant_size, url FROM deal_offer_sources WHERE ref_id = 'itm_01K5AAAAAAAAAAAAAAAAAAAAK2'").get();
+        assert.deepStrictEqual([saved.variant_size, saved.url], ['X', `${clearedUrl}?size=X`]);
+
+        t.sources.put(sourceItem({ id: 'itm_01K5AAAAAAAAAAAAAAAAAAAAK2', kind: 'offer', title: 'Cleared Size Lamp',
+            url: clearedUrl, retrievedAt: T0 - HOUR + 2000, revision: 2,
+            fields: { price: '21.00', currency: 'USD', seller: 'Lamp Shop' } }));
+        s = await t.ctx.importer.pull();
+        assert.deepStrictEqual(s.outcomes, { updated: 1 }, JSON.stringify(s));
+        cleared = (await byStore('cleared.example'))[0];
+        saved = await t.ctx.store.db.prepare("SELECT variant_size, url FROM deal_offer_sources WHERE ref_id = 'itm_01K5AAAAAAAAAAAAAAAAAAAAK2'").get();
+        assert.deepStrictEqual([saved.variant_size, saved.url], [null, clearedUrl], 'stored size cleared and URL updated');
+        assert.ok(!/\n\nSizes:/.test(cleared.description || ''), 'no stale size remains in the listing');
+        assert.strictEqual((await t.offerJson(cleared.slug)).latest_observation.price, '21.00');
+    });
+
+    await check('variant price reads pick an eligible comparable variant, never a cheaper sold-out or other-currency one', async () => {
+        const base = 'https://reads.example/products/coat';
+        t.sources.put(sourceItem({ id: 'itm_01K5AAAAAAAAAAAAAAAAAAAAL1', kind: 'product', title: 'Reads Coat', url: base, retrievedAt: T0 - HOUR,
+            fields: { offers: [
+                { price: '10.00', currency: 'EUR', availability: 'InStock', url: `${base}?size=L` },
+                { price: '70.00', currency: 'USD', availability: 'InStock', url: `${base}?size=M` },
+                { price: '50.00', currency: 'USD', availability: 'SoldOut', url: `${base}?size=S` },
+            ] } }));
+        const s = await t.ctx.importer.pull();
+        assert.deepStrictEqual(s.outcomes, { created: 1, attached: 2 }, JSON.stringify(s));
+        const offer = (await byStore('reads.example'))[0];
+        const single = await t.ctx.reads.latestObservation([offer.id]);
+        assert.deepStrictEqual([single.price_num, single.currency], [70, 'USD'], 'one-offer read');
+        const batch = await t.ctx.reads.latestObservations([[offer.id]]);
+        assert.deepStrictEqual([batch[0].price_num, batch[0].currency], [70, 'USD'], 'batched read');
+        const json = await t.offerJson(offer.slug);
+        assert.deepStrictEqual([json.latest_observation.price, json.latest_observation.currency], ['70.00', 'USD']);
+    });
+
     await t.close();
     done();
 })().catch((e) => { console.error(e); process.exit(1); });

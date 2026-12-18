@@ -23,19 +23,33 @@ function createReads({ store }) {
                                    WHERE o.offer_id IN (SELECT value FROM jsonb_array_elements_text(?::jsonb))
                                    ORDER BY o.observed_at DESC, o.seq DESC`),
         // Current observation per active source (newest per source). A folded product-variant deal displays the lowest
-        // stated eligible variant price; ordinary offers keep their newest observation.
+        // stated eligible variant price in one comparable currency; ordinary offers keep their newest observation.
         latest: db.prepare(`WITH current AS (
-                                 SELECT DISTINCT ON (o.source_id) o.id, o.source_id, o.price_num, o.observed_at, o.seq, s.variant_size
+                                 SELECT DISTINCT ON (o.source_id) o.id, o.source_id, o.price_num, o.currency, o.availability, o.observed_at, o.seq, s.variant_size
                                    FROM deal_price_observations o JOIN deal_offer_sources s ON s.id = o.source_id
                                   WHERE o.offer_id IN (SELECT value FROM jsonb_array_elements_text(?::jsonb)) AND s.removed_at IS NULL
                                   ORDER BY o.source_id, o.observed_at DESC, o.seq DESC
                              ), flagged AS (
-                                 SELECT c.*, MAX(CASE WHEN c.variant_size IS NOT NULL THEN 1 ELSE 0 END) OVER () AS has_variant FROM current c
+                                 SELECT c.*, MAX(CASE WHEN c.variant_size IS NOT NULL THEN 1 ELSE 0 END) OVER () AS has_variant,
+                                        CASE WHEN c.availability IS NULL OR c.availability NOT IN ('out_of_stock','discontinued','sold_out') THEN 1 ELSE 0 END AS eligible
+                                   FROM current c
+                             ), ref AS (
+                                 SELECT MAX(f.has_variant) AS has_variant,
+                                        COALESCE(
+                                            (SELECT r.currency FROM flagged r WHERE r.has_variant = 1 AND r.variant_size IS NOT NULL AND r.price_num IS NOT NULL AND r.currency IS NOT NULL AND r.eligible = 1 ORDER BY r.observed_at DESC, r.seq DESC LIMIT 1),
+                                            (SELECT r.currency FROM flagged r WHERE r.has_variant = 1 AND r.variant_size IS NOT NULL AND r.price_num IS NOT NULL AND r.currency IS NOT NULL ORDER BY r.observed_at DESC, r.seq DESC LIMIT 1)
+                                        ) AS currency
+                                   FROM flagged f
                              ), picked AS (
-                                 SELECT id FROM flagged f ORDER BY
-                                     CASE WHEN f.has_variant = 1 AND f.variant_size IS NOT NULL AND f.price_num IS NOT NULL THEN 0
-                                          WHEN f.has_variant = 1 THEN 1 ELSE 0 END,
-                                     CASE WHEN f.variant_size IS NOT NULL AND f.price_num IS NOT NULL THEN f.price_num END ASC NULLS LAST,
+                                 SELECT f.id FROM flagged f CROSS JOIN ref r ORDER BY
+                                     CASE WHEN r.has_variant = 1 THEN
+                                         CASE WHEN f.variant_size IS NOT NULL AND f.price_num IS NOT NULL AND f.eligible = 1 AND f.currency = r.currency THEN 0
+                                              WHEN f.variant_size IS NOT NULL AND f.price_num IS NOT NULL AND f.eligible = 1 THEN 1
+                                              WHEN f.variant_size IS NOT NULL AND f.price_num IS NOT NULL AND f.currency = r.currency THEN 2
+                                              WHEN f.variant_size IS NOT NULL THEN 3
+                                              ELSE 4 END
+                                     ELSE 0 END,
+                                     CASE WHEN r.has_variant = 1 AND f.variant_size IS NOT NULL AND f.price_num IS NOT NULL AND (f.eligible = 1 OR f.currency = r.currency) THEN f.price_num END ASC NULLS LAST,
                                      f.observed_at DESC, f.seq DESC LIMIT 1
                              )
                              SELECT o.*, s.kind AS source_kind, s.ref_service, s.ref_id, s.source_key, s.url AS source_url, s.label AS source_label
@@ -47,18 +61,32 @@ function createReads({ store }) {
         lastSnapshot: db.prepare('SELECT * FROM deal_hotness_snapshots WHERE offer_id = ? ORDER BY id DESC LIMIT 1'),
         // The batched forms: one statement for every offer of a page instead of one per offer.
         latestByOffer: db.prepare(`WITH current AS (
-                                      SELECT DISTINCT ON (o.offer_id, o.source_id) o.id, o.offer_id, o.source_id, o.price_num, o.observed_at, o.seq, s.variant_size
+                                      SELECT DISTINCT ON (o.offer_id, o.source_id) o.id, o.offer_id, o.source_id, o.price_num, o.currency, o.availability, o.observed_at, o.seq, s.variant_size
                                         FROM deal_price_observations o JOIN deal_offer_sources s ON s.id = o.source_id
                                        WHERE o.offer_id IN (SELECT value FROM jsonb_array_elements_text(?::jsonb)) AND s.removed_at IS NULL
                                        ORDER BY o.offer_id, o.source_id, o.observed_at DESC, o.seq DESC
                                   ), flagged AS (
-                                      SELECT c.*, MAX(CASE WHEN c.variant_size IS NOT NULL THEN 1 ELSE 0 END) OVER (PARTITION BY c.offer_id) AS has_variant FROM current c
+                                      SELECT c.*, MAX(CASE WHEN c.variant_size IS NOT NULL THEN 1 ELSE 0 END) OVER (PARTITION BY c.offer_id) AS has_variant,
+                                             CASE WHEN c.availability IS NULL OR c.availability NOT IN ('out_of_stock','discontinued','sold_out') THEN 1 ELSE 0 END AS eligible
+                                        FROM current c
+                                  ), ref AS (
+                                      SELECT f.offer_id, MAX(f.has_variant) AS has_variant,
+                                             COALESCE(
+                                                 (SELECT r.currency FROM flagged r WHERE r.offer_id = f.offer_id AND r.has_variant = 1 AND r.variant_size IS NOT NULL AND r.price_num IS NOT NULL AND r.currency IS NOT NULL AND r.eligible = 1 ORDER BY r.observed_at DESC, r.seq DESC LIMIT 1),
+                                                 (SELECT r.currency FROM flagged r WHERE r.offer_id = f.offer_id AND r.has_variant = 1 AND r.variant_size IS NOT NULL AND r.price_num IS NOT NULL AND r.currency IS NOT NULL ORDER BY r.observed_at DESC, r.seq DESC LIMIT 1)
+                                             ) AS currency
+                                        FROM flagged f GROUP BY f.offer_id
                                   ), picked AS (
-                                      SELECT DISTINCT ON (f.offer_id) f.offer_id, f.id FROM flagged f
+                                      SELECT DISTINCT ON (f.offer_id) f.offer_id, f.id FROM flagged f JOIN ref r ON r.offer_id = f.offer_id
                                        ORDER BY f.offer_id,
-                                           CASE WHEN f.has_variant = 1 AND f.variant_size IS NOT NULL AND f.price_num IS NOT NULL THEN 0
-                                                WHEN f.has_variant = 1 THEN 1 ELSE 0 END,
-                                           CASE WHEN f.variant_size IS NOT NULL AND f.price_num IS NOT NULL THEN f.price_num END ASC NULLS LAST,
+                                           CASE WHEN r.has_variant = 1 THEN
+                                               CASE WHEN f.variant_size IS NOT NULL AND f.price_num IS NOT NULL AND f.eligible = 1 AND f.currency = r.currency THEN 0
+                                                    WHEN f.variant_size IS NOT NULL AND f.price_num IS NOT NULL AND f.eligible = 1 THEN 1
+                                                    WHEN f.variant_size IS NOT NULL AND f.price_num IS NOT NULL AND f.currency = r.currency THEN 2
+                                                    WHEN f.variant_size IS NOT NULL THEN 3
+                                                    ELSE 4 END
+                                           ELSE 0 END,
+                                           CASE WHEN r.has_variant = 1 AND f.variant_size IS NOT NULL AND f.price_num IS NOT NULL AND (f.eligible = 1 OR f.currency = r.currency) THEN f.price_num END ASC NULLS LAST,
                                            f.observed_at DESC, f.seq DESC
                                   )
                                   SELECT o.*, s.kind AS source_kind, s.ref_service, s.ref_id, s.source_key, s.url AS source_url, s.label AS source_label
