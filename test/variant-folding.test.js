@@ -392,6 +392,66 @@ const { sourceItem } = require('./helpers/mocks');
         }
     });
 
+
+    await check('a delayed older revision cannot restore a dropped size, but a same-revision refresh still updates', async () => {
+        const base = 'https://delayed.example/products/boot';
+        const mk = (rev, offers, retrievedAt) => sourceItem({ id: 'itm_01K5AAAAAAAAAAAAAAAAAAAAT1', kind: 'product', title: 'Delayed Boot', url: base,
+            revision: rev, retrievedAt, fields: { offers } });
+        const M = { price: '100.00', currency: 'USD', availability: 'InStock', url: `${base}?size=M` };
+        const S = { price: '30.00', currency: 'USD', availability: 'InStock', url: `${base}?size=S` };
+        t.sources.put(mk(5, [M, S], T0 - HOUR));
+        let out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { created: 1, attached: 1 }, JSON.stringify(out));
+        let deal = (await byStore('delayed.example'))[0];
+        assert.match(deal.description, /Sizes: M, S/);
+
+        // Revision 7 drops S (its row last seen at r5); the delayed revision 6 must not restore it or overwrite M.
+        t.sources.put(mk(7, [M], T0 - HOUR + 1000));
+        out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { updated: 1 }, JSON.stringify(out));
+        let rows = await t.ctx.store.db.prepare('SELECT ref_part, removed_at FROM deal_offer_sources WHERE offer_id = ? ORDER BY ref_part').all(deal.id);
+        assert.strictEqual(rows.filter((r) => r.removed_at == null).length, 1);
+        assert.match((await t.ctx.reads.get(deal.id)).description, /Sizes: M$/);
+
+        t.sources.put(mk(6, [M, S], T0 - HOUR + 500));
+        out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { unchanged: 2 }, JSON.stringify(out));
+        rows = await t.ctx.store.db.prepare('SELECT ref_part, removed_at, ref_revision FROM deal_offer_sources WHERE offer_id = ? ORDER BY ref_part').all(deal.id);
+        assert.strictEqual(rows.filter((r) => r.removed_at == null).length, 1, 'delayed revision 6 did not restore S');
+        deal = await t.ctx.reads.get(deal.id);
+        assert.match(deal.description, /Sizes: M$/);
+        assert.strictEqual((await t.offerJson(deal.slug)).latest_observation.price, '100.00', 'stale r6 price did not win');
+
+        // A valid same-revision refresh (newer retrieved_at at r7) still records a fresh observation.
+        t.clock.advance(1000);
+        t.sources.put(mk(7, [M], t.clock.now()));
+        out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { refreshed: 1 }, JSON.stringify(out));
+        const obs = await t.ctx.store.db.prepare('SELECT observed_at FROM deal_price_observations WHERE offer_id = ? ORDER BY seq DESC LIMIT 1').get(deal.id);
+        assert.strictEqual(Number(obs.observed_at), t.clock.now());
+    });
+
+    await check('price badges compare a variant source with itself, not another size of the same deal', async () => {
+        const base = 'https://badges.example/products/coat';
+        const mk = (id, size, price, rev = 1) => sourceItem({ id, kind: 'offer', title: `Badge Coat - Size ${size}`,
+            url: `${base}?size=${size}`, retrievedAt: T0 - HOUR, revision: rev,
+            fields: { price, currency: 'USD', availability: 'InStock', seller: 'Badge Shop' } });
+        t.sources.put(mk('itm_01K5AAAAAAAAAAAAAAAAAAAAU1', 'M', '80.00'));
+        t.sources.put(mk('itm_01K5AAAAAAAAAAAAAAAAAAAAU2', 'S', '50.00'));
+        let out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { created: 1, attached: 1 }, JSON.stringify(out));
+        let deal = (await byStore('badges.example'))[0];
+        assert.strictEqual(deal.deal_reason, null, 'first observations of two sizes are not a price drop');
+
+        // The same variant's own price dropping now is a price_drop badge.
+        t.clock.advance(1000);
+        t.sources.put(mk('itm_01K5AAAAAAAAAAAAAAAAAAAAU2', 'S', '45.00', 2));
+        out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { updated: 1 }, JSON.stringify(out));
+        deal = (await byStore('badges.example'))[0];
+        assert.strictEqual(deal.deal_reason, 'price_drop');
+    });
+
     await t.close();
     done();
 })().catch((e) => { console.error(e); process.exit(1); });

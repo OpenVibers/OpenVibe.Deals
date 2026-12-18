@@ -376,7 +376,9 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
         const incomingVerbatim = keepsLinksVerbatim(item.source_key);
         const allRows = await q.itemAllRows.all(item.id);
         const maxRevision = allRows.reduce((m, s) => Math.max(m, Number(s.ref_revision) || 0), 0);
-        const newerRevision = Number(item.revision) > maxRevision;
+        const itemRev = Number(item.revision);
+        const newerRevision = itemRev > maxRevision;
+        const staleRevision = Number.isFinite(itemRev) && itemRev < maxRevision;
         const wantedParts = new Set(list.map((c) => c.part));
         const droppedOffers = new Set();
         // Reconcile dropped parts only from a strictly newer complete revision: a stale replay must never remove a
@@ -388,6 +390,7 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
         }
         const outcomes = [];
         for (const c of list) {
+            if (staleRevision) { outcomes.push('unchanged'); continue; }
             const src = {
                 kind: 'sources_item', ref_service: 'sources', ref_type: 'item', ref_id: item.id, ref_part: c.part, ref_revision: item.revision,
                 source_key: item.source_key, url: c.sourceUrl || item.canonical_url, label: item.title,
@@ -397,7 +400,7 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
             const existing = await q.sourceRow.get(item.id, c.part);
             if (existing) {
                 const restorable = !!existing.removed_at && existing.removed_reason === PART_DROPPED_REASON
-                    && Number(item.revision) > Number(existing.ref_revision || 0);
+                    && newerRevision;
                 if (existing.removed_at && !restorable) { outcomes.push('unchanged'); continue; }
                 const advanced = item.revision > (existing.ref_revision || 0) || retrievedAt > (existing.retrieved_at || 0);
                 if (!advanced) { outcomes.push('unchanged'); continue; }

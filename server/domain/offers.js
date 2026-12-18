@@ -131,7 +131,10 @@ function createOffers(deps) {
         if (origin === 'import' || origin === 'import_refresh') {
             // Raw observations stay in history; badges use eligible offers only (a cheaper sold-out variant cannot
             // create a price drop or list-price badge).
-            const eligible = (await reads.observations([offerId])).filter((o) => !o.source_removed_at && isEligibleAvailability(o.availability));
+            // Compare the same variant source's own eligible history (different sizes are not one price history),
+            // leaving raw observations across all sources intact.
+            const eligible = (await reads.observations([offerId])).filter((o) => o.source_id === sourceId
+                && !o.source_removed_at && isEligibleAvailability(o.availability));
             const reason = isDeal(eligible, Boolean(watchEvents && watchEvents.priceBelowMatched));
             await db.prepare('UPDATE deal_offers SET deal_reason = ?, updated_at = ? WHERE id = ? AND deal_reason IS DISTINCT FROM ?').run(reason, now, offerId, reason);
         }
