@@ -38,7 +38,9 @@ const { boot, check, done } = require('./helpers/boot');
         for (const m of cmd.matchAll(/https?:\/\/[^\s"']+/g)) {
             if (!m[0].startsWith('https://openvibe.deals/')) throw new Error(`Refusing unexpected URL ${m[0]}`);
         }
-        return (await pexec('bash', ['-c', cmd.replaceAll('https://openvibe.deals', t.base)], { encoding: 'utf8', timeout: 15000, env: cleanCurlEnv() })).stdout;
+        // --disable first stops curl reading the OS account's curlrc (the env alone cannot override every lookup).
+        const local = cmd.replaceAll('https://openvibe.deals', t.base).replace(/^curl -fsS /, 'curl --disable -fsS ');
+        return (await pexec('bash', ['-c', local], { encoding: 'utf8', timeout: 15000, env: cleanCurlEnv() })).stdout;
     };
     try {
         await t.submit(alice, { url: 'https://gadgets.example/cli-deal', title: 'CLI fixture deal', price: '12.50', currency: 'USD', store_name: 'CLI Store' });
