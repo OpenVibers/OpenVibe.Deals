@@ -12,6 +12,20 @@ const { boot, check, done } = require('./helpers/boot');
 (async () => {
     const t = await boot();
     const alice = t.network.addUser('alice');
+    const EXPECTED = [
+        `curl -fsS "https://openvibe.deals/openapi.json" | jq '.paths | keys | length'`,
+        `curl -fsS "https://openvibe.deals/crowdfunding.json" | jq '{platforms: (.platforms | length), campaigns: .total}'`,
+        `curl -fsS "https://openvibe.deals/feed.xml" | head -5`,
+        `curl -fsS "https://openvibe.deals/llms.txt" | grep -A 20 '^## Command line'`,
+    ];
+    const runPublished = async (cmd) => {
+        if (!EXPECTED.includes(cmd)) throw new Error('Refusing unpublished or altered command');
+        if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(t.base)) throw new Error('Refusing non-loopback fixture');
+        for (const m of cmd.matchAll(/https?:\/\/[^\s"']+/g)) {
+            if (!m[0].startsWith('https://openvibe.deals/')) throw new Error(`Refusing unexpected URL ${m[0]}`);
+        }
+        return (await pexec('bash', ['-c', cmd.replaceAll('https://openvibe.deals', t.base)], { encoding: 'utf8', timeout: 15000 })).stdout;
+    };
     try {
         await t.submit(alice, { url: 'https://gadgets.example/cli-deal', title: 'CLI fixture deal', price: '12.50', currency: 'USD', store_name: 'CLI Store' });
         await check('agent.json names the network MCP server; both discovery paths answer the shared card', async () => {
@@ -64,8 +78,11 @@ const { boot, check, done } = require('./helpers/boot');
             const text = llms.text;
             const cli = text.slice(text.indexOf('## Command line'), text.indexOf('\n## Optional\n'));
             const cmds = cli.split('\n').filter((l) => l.startsWith('curl -fsS '));
-            assert.strictEqual(cmds.length, 4, 'four published commands');
-            const run = async (cmd) => (await pexec('bash', ['-c', cmd.replaceAll('https://openvibe.deals', t.base)], { encoding: 'utf8', timeout: 15000 })).stdout;
+            assert.deepStrictEqual(cmds, EXPECTED, 'only the four exact expected commands are executable');
+            // Anything not on the exact allowlist, or any unexpected URL/stage, is refused before a shell runs.
+            await assert.rejects(() => runPublished('curl -fsS "https://evil.example/x" | jq .'), /Refusing unpublished or altered command/);
+            await assert.rejects(() => runPublished(EXPECTED[0] + ' && echo injected'), /Refusing unpublished or altered command/);
+            const run = runPublished;
 
             const openApi = (await t.get('/openapi.json')).json();
             const pathCount = Number((await run(cmds[0])).trim());
