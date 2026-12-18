@@ -483,6 +483,60 @@ const { sourceItem } = require('./helpers/mocks');
         assert.strictEqual(json.observations.length, 2, 'the displayed history is not mixed with M observations');
         assert.strictEqual((await t.ctx.store.db.prepare('SELECT COUNT(*) AS n FROM deal_price_observations WHERE offer_id = ?').get(deal.id)).n, 4,
             'raw history still keeps every variant observation');
+
+        // Removing the displayed S size selects M (its own list-price history) and recomputes the badge at once.
+        const sItem = t.sources.items.find((i) => i.id === S);
+        t.sources.put({ ...sItem, removed: { at: new Date(t.clock.now()).toISOString(), reason: 'size gone' } });
+        out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { removed: 1 }, JSON.stringify(out));
+        deal = (await byStore('tied.example'))[0];
+        assert.strictEqual(deal.deal_reason, 'list_price', 'removal of the displayed size recomputes the replacement badge');
+        const afterRemoval = await t.offerJson(deal.slug);
+        assert.strictEqual(afterRemoval.latest_observation.price, '90.00');
+        assert.strictEqual(afterRemoval.price_trend.observations, 2, 'the chart follows the replacement M history');
+        assert.deepStrictEqual([afterRemoval.price_trend.latest.price, afterRemoval.price_trend.first.price], ['90.00', '100.00']);
+    });
+
+    await check('a selected variant keeps its watch badge when another size refreshes', async () => {
+        const base = 'https://watch-tie.example/products/jacket';
+        const mk = (id, size, price, rev = 1) => sourceItem({ id, kind: 'offer', title: `Watch Boot - Size ${size}`,
+            url: `${base}?size=${size}`, retrievedAt: T0 - HOUR + rev * 1000, revision: rev,
+            fields: { price, currency: 'USD', availability: 'InStock', seller: 'Watch Shop' } });
+        await t.ctx.watches.create(t.mod.subject, { kind: 'price_below', query: 'Watch Boot', max_price: '60.00', currency: 'USD' });
+        t.sources.put(mk('itm_01K5AAAAAAAAAAAAAAAAAAAAX1', 'M', '90.00'));
+        t.sources.put(mk('itm_01K5AAAAAAAAAAAAAAAAAAAAX2', 'S', '30.00'));
+        let out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { created: 1, attached: 1 }, JSON.stringify(out));
+        let deal = (await byStore('watch-tie.example'))[0];
+        assert.strictEqual(deal.deal_reason, 'watch', 'the displayed $30 size matches the $60 watch');
+        // Refreshing the non-displayed $90 size does not carry its (no watch) result onto the displayed size.
+        t.sources.put(mk('itm_01K5AAAAAAAAAAAAAAAAAAAAX1', 'M', '90.00', 2));
+        out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { updated: 1 }, JSON.stringify(out));
+        deal = (await byStore('watch-tie.example'))[0];
+        assert.strictEqual(deal.deal_reason, 'watch', 'the displayed $30 size keeps its watch badge after the $90 refresh');
+        assert.strictEqual((await t.offerJson(deal.slug)).latest_observation.price, '30.00');
+    });
+
+    await check('dropping the displayed size from a product revision recomputes the remaining badge', async () => {
+        const base = 'https://drop-badge.example/products/park';
+        const mk = (rev, offers) => sourceItem({ id: 'itm_01K5AAAAAAAAAAAAAAAAAAAAY1', kind: 'product', title: 'Drop Park',
+            url: base, retrievedAt: T0 - HOUR + rev * 1000, revision: rev, fields: { offers } });
+        const M = { price: '100.00', currency: 'USD', availability: 'InStock', url: `${base}?size=M` };
+        const S = { price: '40.00', currency: 'USD', availability: 'InStock', url: `${base}?size=S` };
+        t.sources.put(mk(1, [M, S]));
+        let out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { created: 1, attached: 1 }, JSON.stringify(out));
+        let deal = (await byStore('drop-badge.example'))[0];
+        assert.strictEqual(deal.deal_reason, null);
+        // Revision 2 drops S; M has one observation so no badge should remain from the old selected S.
+        t.sources.put(mk(2, [M]));
+        out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { updated: 1 }, JSON.stringify(out));
+        deal = (await byStore('drop-badge.example'))[0];
+        assert.strictEqual(deal.deal_reason, null, 'dropping the displayed part clears its stale badge');
+        assert.strictEqual((await t.offerJson(deal.slug)).latest_observation.price, '100.00');
+        assert.match(deal.description, /Sizes: M$/);
     });
 
     await check('a delayed deletion notice cannot remove a newer source revision, and deletions record their revision', async () => {

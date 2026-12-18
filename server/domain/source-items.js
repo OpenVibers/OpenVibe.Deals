@@ -293,6 +293,7 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
                 await offers.logAction('disable', { offerId: id, actor: 'svc:deals', reason: `source item removed: ${reason}`, before: { status: offer.status }, after: { status: 'disabled' } });
             }
             await refreshOfferSizes(await reads.get(id));
+            await offers.recomputeDealReason(id);
             const after = await reads.get(id);
             const changed = ['sources'];
             if (offer.description !== after.description) changed.push('description');
@@ -378,6 +379,7 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
                 changed.push('status');
             }
             for (const k of await refreshOfferSizes(await reads.get(id))) if (!changed.includes(k)) changed.push(k);
+            await offers.recomputeDealReason(id);
             const after = await reads.get(id);
             if (changed.length || offer.description !== after.description) {
                 const keys = changed.length ? changed : ['description'];

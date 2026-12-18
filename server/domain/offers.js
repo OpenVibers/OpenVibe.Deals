@@ -128,22 +128,32 @@ function createOffers(deps) {
         // a stated list price, a price drop, or a person's matching price_below watch. The reason is
         // kept on the offer where its labels are (migration 0008); a person's own observation does not
         // select a crawled offer and leaves that decision alone.
-        if (origin === 'import' || origin === 'import_refresh') {
-            // Raw observations stay in history; badges use eligible offers only (a cheaper sold-out variant cannot
-            // create a price drop or list-price badge). Tie the badge to the DISPLAYED offer's own eligible history
-            // (the variant source latestObservation picks, not whichever size refreshed last): different sizes are
-            // never one price history, and another size's refresh never overwrites the displayed deal's badge.
-            const root = await reads.root(await reads.get(offerId));
-            const targetId = root ? root.id : offerId;
-            const ids = root ? await reads.groupIds(root.id) : [offerId];
-            const latest = await reads.latestObservation(ids);
-            const displayedSourceId = latest && latest.source_id ? latest.source_id : sourceId;
+        if (origin === 'import' || origin === 'import_refresh') await recomputeDealReason(offerId);
+        return obs;
+    }
+
+    /**
+     * Recompute the one deal-selection badge from the DISPLAYED variant/source: the same source supplies both its
+     * eligible price history and whether its latest observation matches an active price_below watch. Another size's
+     * refresh or removal never carries its badge or watch result across; used by recordObservation and every removal.
+     */
+    async function recomputeDealReason(offerId) {
+        const root = await reads.root(await reads.get(offerId));
+        const targetId = root ? root.id : offerId;
+        const ids = root ? await reads.groupIds(root.id) : [offerId];
+        const latest = await reads.latestObservation(ids);
+        const displayedSourceId = latest && latest.source_id ? latest.source_id : null;
+        let reason = null;
+        if (displayedSourceId) {
             const eligible = (await reads.observations(ids)).filter((o) => o.source_id === displayedSourceId
                 && !o.source_removed_at && isEligibleAvailability(o.availability));
-            const reason = isDeal(eligible, Boolean(watchEvents && watchEvents.priceBelowMatched));
-            await db.prepare('UPDATE deal_offers SET deal_reason = ?, updated_at = ? WHERE id = ? AND deal_reason IS DISTINCT FROM ?').run(reason, now, targetId, reason);
+            const displayedObs = latest.id ? ((await q.obs.get(latest.id)) || latest) : latest;
+            const watchHit = typeof watches.priceBelowMatches === 'function' ? Boolean(await watches.priceBelowMatches(displayedObs)) : false;
+            reason = isDeal(eligible, watchHit);
         }
-        return obs;
+        const now = store.now();
+        await db.prepare('UPDATE deal_offers SET deal_reason = ?, updated_at = ? WHERE id = ? AND deal_reason IS DISTINCT FROM ?').run(reason, now, targetId, reason);
+        return reason;
     }
 
     async function insertOffer(f) {
@@ -484,7 +494,7 @@ function createOffers(deps) {
 
     return {
         mine, submit, createImported, update, observe, expire, expireDue, disable, enable, review, merge, unmerge,
-        recordObservation, ensureSource, parseObservation, findByUrl, moderationLog, logAction, actorOf,
+        recordObservation, recomputeDealReason, ensureSource, parseObservation, findByUrl, moderationLog, logAction, actorOf,
     };
 }
 
