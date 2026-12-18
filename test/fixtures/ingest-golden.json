@@ -127,7 +127,7 @@
           "ref_part": "market.example/acme-2000",
           "ref_revision": 1,
           "source_key": "shop-jsonld",
-          "url": "https://kettles.example/acme-2000",
+          "url": "https://market.example/acme-2000",
           "label": "Acme Kettle 2000",
           "retrieved_at": 1790078400000,
           "removed_at": null,
