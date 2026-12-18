@@ -4,6 +4,9 @@
 // before Optional and /llms-full.txt keeps the recipes before the deals within its cap. The four published commands
 // run against this loopback fixture.
 const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
 const pexec = promisify(execFile);
@@ -18,13 +21,24 @@ const { boot, check, done } = require('./helpers/boot');
         `curl -fsS "https://openvibe.deals/feed.xml" | head -5`,
         `curl -fsS "https://openvibe.deals/llms.txt" | grep -A 20 '^## Command line'`,
     ];
+    // curl in the fixture must never inherit proxy settings or a user curlrc: the test runs it with a clean,
+    // empty HOME/CURL_HOME and without *_proxy variables, so only the loopback fixture can be reached.
+    const curlHome = fs.mkdtempSync(path.join(os.tmpdir(), 'ov-deals-curl-home-'));
+    const cleanCurlEnv = () => {
+        const env = { ...process.env };
+        for (const k of Object.keys(env)) if (/^(https?|all|no)_proxy$/i.test(k)) delete env[k];
+        env.HOME = curlHome;
+        env.CURL_HOME = curlHome;
+        env.XDG_CONFIG_HOME = curlHome;
+        return env;
+    };
     const runPublished = async (cmd) => {
         if (!EXPECTED.includes(cmd)) throw new Error('Refusing unpublished or altered command');
         if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(t.base)) throw new Error('Refusing non-loopback fixture');
         for (const m of cmd.matchAll(/https?:\/\/[^\s"']+/g)) {
             if (!m[0].startsWith('https://openvibe.deals/')) throw new Error(`Refusing unexpected URL ${m[0]}`);
         }
-        return (await pexec('bash', ['-c', cmd.replaceAll('https://openvibe.deals', t.base)], { encoding: 'utf8', timeout: 15000 })).stdout;
+        return (await pexec('bash', ['-c', cmd.replaceAll('https://openvibe.deals', t.base)], { encoding: 'utf8', timeout: 15000, env: cleanCurlEnv() })).stdout;
     };
     try {
         await t.submit(alice, { url: 'https://gadgets.example/cli-deal', title: 'CLI fixture deal', price: '12.50', currency: 'USD', store_name: 'CLI Store' });
@@ -84,21 +98,34 @@ const { boot, check, done } = require('./helpers/boot');
             await assert.rejects(() => runPublished(EXPECTED[0] + ' && echo injected'), /Refusing unpublished or altered command/);
             const run = runPublished;
 
-            const openApi = (await t.get('/openapi.json')).json();
-            const pathCount = Number((await run(cmds[0])).trim());
-            assert.strictEqual(pathCount, Object.keys(openApi.paths || {}).length, 'OpenAPI jq recipe matches the fixture document');
-            assert.ok(pathCount > 0);
+            // Poison the inherited proxy variables and $HOME/.curlrc: the test-only clean env must still reach loopback.
+            const evilHome = fs.mkdtempSync(path.join(os.tmpdir(), 'ov-deals-evil-curl-'));
+            fs.writeFileSync(path.join(evilHome, '.curlrc'), 'proxy = "http://127.0.0.1:9"\nurl = "https://evil.example/x"\n');
+            const saved = {};
+            for (const k of ['HOME', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy']) saved[k] = process.env[k];
+            process.env.HOME = evilHome;
+            for (const k of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']) process.env[k] = 'http://127.0.0.1:9';
+            try {
+                const openApi = (await t.get('/openapi.json')).json();
+                const pathCount = Number((await run(cmds[0])).trim());
+                assert.strictEqual(pathCount, Object.keys(openApi.paths || {}).length, 'OpenAPI jq recipe matches the fixture document');
+                assert.ok(pathCount > 0);
 
-            const cf = (await t.get('/crowdfunding.json')).json();
-            assert.deepStrictEqual(JSON.parse(await run(cmds[1])), { platforms: cf.platforms.length, campaigns: cf.total }, 'crowdfunding jq recipe matches the fixture');
-            assert.ok(cf.platforms.length > 0);
+                const cf = (await t.get('/crowdfunding.json')).json();
+                assert.deepStrictEqual(JSON.parse(await run(cmds[1])), { platforms: cf.platforms.length, campaigns: cf.total }, 'crowdfunding jq recipe matches the fixture');
+                assert.ok(cf.platforms.length > 0);
 
-            const feed = await run(cmds[2]);
-            assert.ok(feed.includes('<?xml') && feed.includes('<rss'), 'feed recipe prints the RSS document');
-            assert.ok(feed.includes('CLI fixture deal'), 'the fixture deal is in the feed');
+                const feed = await run(cmds[2]);
+                assert.ok(feed.includes('<?xml') && feed.includes('<rss'), 'feed recipe prints the RSS document');
+                assert.ok(feed.includes('CLI fixture deal'), 'the fixture deal is in the feed');
 
-            const block = await run(cmds[3]);
-            assert.ok(block.includes('## Command line') && block.includes('openapi.json') && block.includes('.well-known/agent.json'), 'llms recipe prints the Command line block');
+                const block = await run(cmds[3]);
+                assert.ok(block.includes('## Command line') && block.includes('openapi.json') && block.includes('.well-known/agent.json'), 'llms recipe prints the Command line block');
+            } finally {
+                for (const k of Object.keys(saved)) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+                fs.rmSync(evilHome, { recursive: true, force: true });
+                fs.rmSync(curlHome, { recursive: true, force: true });
+            }
         });
     } finally {
         await t.close();
