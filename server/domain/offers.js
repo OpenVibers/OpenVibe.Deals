@@ -16,7 +16,7 @@
  */
 const {
     ApiError, newId, normalizeUrl, urlKey, domainOf, slugify, parseAmount, parseCurrency, parseEnum, parseInstant,
-    text, longText, CONDITIONS, AVAILABILITY,
+    text, longText, CONDITIONS, AVAILABILITY, isEligibleAvailability,
 } = require('./values');
 const { isDeal } = require('./price-trend');
 const { evaluateImport, retailerDomainsFor } = require('./import-review');
@@ -44,9 +44,9 @@ function createOffers(deps) {
                                  VALUES (@id, @slug, @title, @description, @url, @url_norm, @store_id, @product_id, @category, @origin, @submitted_by,
                                      @text_origin, @review_state, @ai_summary, 'active', @expires_at, @seller, @now, @now)`),
         insertSource: db.prepare(`INSERT INTO deal_offer_sources (id, offer_id, kind, ref_service, ref_type, ref_id, ref_part, ref_revision, source_key, url, label,
-                                      license_note, submitted_by, retrieved_at, created_at, updated_at)
+                                      license_note, submitted_by, retrieved_at, variant_size, created_at, updated_at)
                                   VALUES (@id, @offer_id, @kind, @ref_service, @ref_type, @ref_id, @ref_part, @ref_revision, @source_key, @url, @label,
-                                      @license_note, @submitted_by, @retrieved_at, @now, @now)`),
+                                      @license_note, @submitted_by, @retrieved_at, @variant_size, @now, @now)`),
         sourceByRef: db.prepare('SELECT * FROM deal_offer_sources WHERE kind = ? AND ref_service = ? AND ref_id = ? AND ref_part = ?'),
         insertObs: db.prepare(`INSERT INTO deal_price_observations (id, offer_id, source_id, observed_at, recorded_at, price, price_num, list_price, list_price_num,
                                    currency, shipping, shipping_num, shipping_note, condition, availability, origin, observed_by, source_revision, note)
@@ -102,7 +102,8 @@ function createOffers(deps) {
         const row = {
             id: newId('dos'), offer_id: offerId, kind: s.kind, ref_service: s.ref_service, ref_type: s.ref_type, ref_id: s.ref_id, ref_part: part,
             ref_revision: s.ref_revision == null ? null : s.ref_revision, source_key: s.source_key || null, url: s.url || null, label: s.label || null,
-            license_note: s.license_note || null, submitted_by: s.submitted_by || null, retrieved_at: s.retrieved_at == null ? null : s.retrieved_at, now: store.now(),
+            license_note: s.license_note || null, submitted_by: s.submitted_by || null, retrieved_at: s.retrieved_at == null ? null : s.retrieved_at,
+            variant_size: s.variant_size == null ? null : String(s.variant_size).slice(0, 80), now: store.now(),
         };
         await q.insertSource.run(row);
         return await q.sourceByRef.get(s.kind, s.ref_service, s.ref_id, part);
@@ -127,11 +128,34 @@ function createOffers(deps) {
         // a stated list price, a price drop, or a person's matching price_below watch. The reason is
         // kept on the offer where its labels are (migration 0008); a person's own observation does not
         // select a crawled offer and leaves that decision alone.
-        if (origin === 'import' || origin === 'import_refresh') {
-            const reason = isDeal(await reads.observations([offerId]), Boolean(watchEvents && watchEvents.priceBelowMatched));
-            await db.prepare('UPDATE deal_offers SET deal_reason = ?, updated_at = ? WHERE id = ? AND deal_reason IS DISTINCT FROM ?').run(reason, now, offerId, reason);
-        }
+        if (origin === 'import' || origin === 'import_refresh') await recomputeDealReason(offerId);
         return obs;
+    }
+
+    /**
+     * Recompute the one deal-selection badge from the DISPLAYED variant/source: the same source supplies both its
+     * eligible price history and whether its latest observation matches an active price_below watch. Another size's
+     * refresh or removal never carries its badge or watch result across; used by recordObservation and every removal.
+     */
+    async function recomputeDealReason(offerId) {
+        const root = await reads.root(await reads.get(offerId));
+        const targetId = root ? root.id : offerId;
+        const ids = root ? await reads.groupIds(root.id) : [offerId];
+        const latest = await reads.latestObservation(ids);
+        const displayedSourceId = latest && latest.source_id ? latest.source_id : null;
+        let reason = null;
+        // The selected observation must itself be eligible: when the last in-stock size disappears, a sold-out
+        // fallback's older savings must never revive the deal badge.
+        if (displayedSourceId && latest && isEligibleAvailability(latest.availability)) {
+            const eligible = (await reads.observations(ids)).filter((o) => o.source_id === displayedSourceId
+                && !o.source_removed_at && isEligibleAvailability(o.availability));
+            const displayedObs = latest.id ? ((await q.obs.get(latest.id)) || latest) : latest;
+            const watchHit = typeof watches.priceBelowMatches === 'function' ? Boolean(await watches.priceBelowMatches(displayedObs)) : false;
+            reason = isDeal(eligible, watchHit);
+        }
+        const now = store.now();
+        await db.prepare('UPDATE deal_offers SET deal_reason = ?, updated_at = ? WHERE id = ? AND deal_reason IS DISTINCT FROM ?').run(reason, now, targetId, reason);
+        return reason;
     }
 
     async function insertOffer(f) {
@@ -472,7 +496,7 @@ function createOffers(deps) {
 
     return {
         mine, submit, createImported, update, observe, expire, expireDue, disable, enable, review, merge, unmerge,
-        recordObservation, ensureSource, parseObservation, findByUrl, moderationLog, logAction, actorOf,
+        recordObservation, recomputeDealReason, ensureSource, parseObservation, findByUrl, moderationLog, logAction, actorOf,
     };
 }
 

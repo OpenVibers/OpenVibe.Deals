@@ -603,7 +603,7 @@ function createPages(ctx) {
     /** /watches?kind=keyword&query=zappos.com, from a shop's "Alert me": only a known kind and plain words. */
     const watchValues = (q = {}) => ({
         kind: ['keyword', 'price_below', 'product', 'search'].includes(String(q.kind)) ? String(q.kind) : 'keyword',
-        query: typeof q.query === 'string' ? q.query.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 200) : '',
+        query: typeof q.query === 'string' ? q.query.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 200).replace(/[\uD800-\uDBFF]$/, '') : '',
     });
     async function watchesPage(req, res, status = 200, { error, notice } = {}) {
         const list = await Promise.all((await watches.list(req.viewer.subject)).map(watches.dto));
@@ -616,7 +616,22 @@ function createPages(ctx) {
         send(req, res, 200, { title: 'Your deals', decision: pageDecision('/mine', { indexable: false }), body: views.mineList({ list: await offers.mine(req.viewer.subject) }) });
     }));
     router.get('/watches', wrap(async (req, res) => {
-        if (!signedIn(req)) { const query = typeof req.query.query === 'string' ? req.query.query.replace(/\s+/g, ' ').trim().slice(0, 80) : ''; return send(req, res, 200, { title: 'Watches', decision: pageDecision('/watches', { indexable: false }), body: views.message({ heading: 'Watches', text: query ? `Sign in to watch deals matching “${query}”, and to get alerts when prices change.` : 'Sign in to watch keywords, products and prices, and to save searches.', action: { href: `/auth/login?next=${encodeURIComponent(query ? `/watches?query=${query}` : '/watches')}`, label: 'Sign in' } }) }); }
+        if (!signedIn(req)) {
+            const { kind, query } = watchValues(req.query);
+            const preview = Array.from(query.replace(/\s+/g, ' ')).slice(0, 80).join('');
+            const params = new URLSearchParams();
+            if (kind !== 'keyword') params.set('kind', kind);
+            if (query) params.set('query', query);
+            const next = params.size ? `/watches?${params}` : '/watches';
+            return send(req, res, 200, {
+                title: 'Watches', decision: pageDecision('/watches', { indexable: false }),
+                body: views.message({
+                    heading: 'Watches',
+                    text: preview ? `Sign in to watch deals matching “${preview}”, and to get alerts when prices change.` : 'Sign in to watch keywords, products and prices, and to save searches.',
+                    action: { href: `/auth/login?next=${encodeURIComponent(next)}`, label: 'Sign in' },
+                }),
+            });
+        }
         await watchesPage(req, res);
     }));
 
@@ -727,7 +742,7 @@ function createPages(ctx) {
             // A source policy may require attribution: carried as text in the summary and as a tag.
             const via = v.attribution ? `Deal via ${v.attribution.text}` : null;
             return {
-                id: `deals:offer:${o.id}`, url: publication.abs(publication.offerPath(o)), title: o.title,
+                id: `tag:openvibe.deals,2026:offer/${o.id}`, url: publication.abs(publication.offerPath(o)), title: o.title,
                 summary: `${via ? `${via}. ` : ''}${price}${v.root.seller ? ` at ${v.root.seller}` : v.store ? ` at ${v.store.name || v.store.domain}` : ''}.${o.description ? ` ${o.description.slice(0, 300)}` : ''}`,
                 tags: via ? [via] : undefined,
                 published: o.created_at, updated: Math.max(o.updated_at, v.latest ? v.latest.observed_at : 0), decision: v.decision,
@@ -744,7 +759,7 @@ function createPages(ctx) {
     };
     async function sendDealFeed(req, res, format) {
         const items = (await feedItems()).filter((i) => i.decision.listable).slice(0, 50).map((i) => ({
-            title: i.title, link: i.url, guid: i.id, description: i.summary, published: i.published, updated: i.updated,
+            title: i.title, link: i.url, guid: i.id, description: i.summary, author: 'OpenVibe.Deals', published: i.published, updated: i.updated,
         }));
         const self = format === 'rss' ? publication.abs('/feed.xml') : publication.abs('/feed.atom');
         const xml = sharedSeo.feedXml({ ...channel(), selfUrl: self, ...(items.length ? {} : { updated: store.now() }), items }, { format });

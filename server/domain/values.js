@@ -40,6 +40,9 @@ const newId = (prefix) => `${prefix}_${ids.ulid()}`;
 
 const CONDITIONS = ['new', 'used', 'refurbished', 'damaged'];
 const AVAILABILITY = ['in_stock', 'out_of_stock', 'preorder', 'discontinued', 'limited', 'sold_out', 'online_only', 'in_store_only'];
+/** Whether an availability still lets a buyer purchase it: unknown and available states do; sold out/out of stock/discontinued do not. */
+const INELIGIBLE_AVAILABILITY = new Set(['out_of_stock', 'discontinued', 'sold_out']);
+const isEligibleAvailability = (availability) => availability == null || !INELIGIBLE_AVAILABILITY.has(availability);
 const AVAILABILITY_LABEL = {
     in_stock: 'In stock', out_of_stock: 'Out of stock', preorder: 'Pre-order', discontinued: 'Discontinued',
     limited: 'Limited availability', sold_out: 'Sold out', online_only: 'Online only', in_store_only: 'In store only',
@@ -107,7 +110,7 @@ function urlKey(normalized) {
 }
 
 module.exports = {
-    ApiError, newId, CONDITIONS, AVAILABILITY, AVAILABILITY_LABEL, SCHEMA_AVAILABILITY, SCHEMA_CONDITION,
+    ApiError, newId, CONDITIONS, AVAILABILITY, AVAILABILITY_LABEL, SCHEMA_AVAILABILITY, SCHEMA_CONDITION, isEligibleAvailability,
     normalizeUrl, urlKey, verbatimUrl, pictureUrl,
     domainOf: normalize.domainOf, slugify: normalize.slugify,
     parseAmount: asApiError(normalize.parseAmount), parseCurrency: asApiError(normalize.parseCurrency),
