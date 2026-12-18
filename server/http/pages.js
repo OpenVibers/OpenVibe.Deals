@@ -603,7 +603,7 @@ function createPages(ctx) {
     /** /watches?kind=keyword&query=zappos.com, from a shop's "Alert me": only a known kind and plain words. */
     const watchValues = (q = {}) => ({
         kind: ['keyword', 'price_below', 'product', 'search'].includes(String(q.kind)) ? String(q.kind) : 'keyword',
-        query: typeof q.query === 'string' ? q.query.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 200) : '',
+        query: typeof q.query === 'string' ? q.query.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 200).replace(/[\uD800-\uDBFF]$/, '') : '',
     });
     async function watchesPage(req, res, status = 200, { error, notice } = {}) {
         const list = await Promise.all((await watches.list(req.viewer.subject)).map(watches.dto));
@@ -616,7 +616,22 @@ function createPages(ctx) {
         send(req, res, 200, { title: 'Your deals', decision: pageDecision('/mine', { indexable: false }), body: views.mineList({ list: await offers.mine(req.viewer.subject) }) });
     }));
     router.get('/watches', wrap(async (req, res) => {
-        if (!signedIn(req)) { const query = typeof req.query.query === 'string' ? req.query.query.replace(/\s+/g, ' ').trim().slice(0, 80) : ''; return send(req, res, 200, { title: 'Watches', decision: pageDecision('/watches', { indexable: false }), body: views.message({ heading: 'Watches', text: query ? `Sign in to watch deals matching “${query}”, and to get alerts when prices change.` : 'Sign in to watch keywords, products and prices, and to save searches.', action: { href: `/auth/login?next=${encodeURIComponent(query ? `/watches?query=${query}` : '/watches')}`, label: 'Sign in' } }) }); }
+        if (!signedIn(req)) {
+            const { kind, query } = watchValues(req.query);
+            const preview = Array.from(query.replace(/\s+/g, ' ')).slice(0, 80).join('');
+            const params = new URLSearchParams();
+            if (kind !== 'keyword') params.set('kind', kind);
+            if (query) params.set('query', query);
+            const next = params.size ? `/watches?${params}` : '/watches';
+            return send(req, res, 200, {
+                title: 'Watches', decision: pageDecision('/watches', { indexable: false }),
+                body: views.message({
+                    heading: 'Watches',
+                    text: preview ? `Sign in to watch deals matching “${preview}”, and to get alerts when prices change.` : 'Sign in to watch keywords, products and prices, and to save searches.',
+                    action: { href: `/auth/login?next=${encodeURIComponent(next)}`, label: 'Sign in' },
+                }),
+            });
+        }
         await watchesPage(req, res);
     }));
 

@@ -15,6 +15,20 @@ const { sourceItem } = require('./helpers/mocks');
     const w = {};
     let offer;
 
+    await check('guest sign-in preserves watch kind and full draft, not just the preview', async () => {
+        const query = 'a'.repeat(79) + '🎧 R&D + C# 50%';
+        for (const kind of ['keyword', 'search', 'product', 'price_below']) {
+            const guest = await t.get('/watches?' + new URLSearchParams({ kind, query }));
+            assert.strictEqual(guest.status, 200);
+            assert.ok(guest.text.includes('a'.repeat(79) + '🎧'));
+            const href = guest.text.match(/href="([^"]+)">Sign in<\/a><\/p>/)[1];
+            const next = new URL(href, 'https://openvibe.deals').searchParams.get('next');
+            const page = await t.get(next, { as: watcher });
+            assert.ok(page.text.includes('value="' + query.replace('&', '&amp;') + '"'));
+            assert.ok(page.text.includes('<option value="' + kind + '" selected>'));
+        }
+    });
+
     await check('watches and a saved search are created through the no-JS form', async () => {
         for (const [key, form] of [
             ['keyword', { kind: 'keyword', query: 'Noise cancelling headphones' }],
