@@ -134,8 +134,11 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
         sourceRow: db.prepare("SELECT * FROM deal_offer_sources WHERE kind = 'sources_item' AND ref_service = 'sources' AND ref_id = ? AND ref_part = ?"),
         itemRows: db.prepare("SELECT * FROM deal_offer_sources WHERE kind = 'sources_item' AND ref_service = 'sources' AND ref_id = ? AND removed_at IS NULL"),
         itemAllRows: db.prepare("SELECT * FROM deal_offer_sources WHERE kind = 'sources_item' AND ref_service = 'sources' AND ref_id = ? ORDER BY created_at, seq"),
-        bumpSource: db.prepare('UPDATE deal_offer_sources SET ref_revision = ?, retrieved_at = ?, label = ?, url = ?, variant_size = ?, removed_at = NULL, removed_reason = NULL, updated_at = ? WHERE id = ?'),
-        removeSource: db.prepare('UPDATE deal_offer_sources SET removed_at = ?, removed_reason = ?, updated_at = ? WHERE id = ?'),
+        lockItem: db.prepare("SELECT pg_advisory_xact_lock(hashtext('deals.source_item'), hashtext(?))"),
+        bumpSource: db.prepare('UPDATE deal_offer_sources SET ref_revision = ?, retrieved_at = ?, label = ?, url = ?, variant_size = ?, removed_at = NULL, removed_reason = NULL, updated_at = ? WHERE id = ? AND COALESCE(ref_revision, 0) <= ?'),
+        removeSource: db.prepare(`UPDATE deal_offer_sources SET removed_at = ?, removed_reason = ?, updated_at = ?,
+            ref_revision = CASE WHEN ?::bigint IS NULL THEN ref_revision ELSE GREATEST(COALESCE(ref_revision, 0), ?::bigint) END
+            WHERE id = ? AND (?::bigint IS NULL OR COALESCE(ref_revision, 0) <= ?::bigint)`),
         liveSources: db.prepare('SELECT COUNT(*) AS n FROM deal_offer_sources WHERE offer_id = ? AND removed_at IS NULL'),
         offerSourcesLive: db.prepare('SELECT * FROM deal_offer_sources WHERE offer_id = ? AND removed_at IS NULL ORDER BY created_at, seq'),
         offerSourceKeys: db.prepare('SELECT DISTINCT source_key FROM deal_offer_sources WHERE offer_id = ?'),
@@ -257,10 +260,29 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
         return [];
     }
 
+    /** One transaction-scoped advisory lock per Sources item: every snapshot, refresh and deletion writer checks and
+     * writes the revision under the same atomic guard, so a pull and a refresh cannot both pass a stale check. */
+    async function guardItem(itemId) {
+        await q.lockItem.get(String(itemId));
+    }
+
+    function revisionOf(value) {
+        const n = Number(value);
+        return Number.isFinite(n) ? n : null;
+    }
+
     async function removeItem(item) {
+        const allRows = await q.itemAllRows.all(item.id);
+        const maxRevision = allRows.reduce((m, s) => Math.max(m, Number(s.ref_revision) || 0), 0);
+        const itemRev = revisionOf(item.revision);
+        const stale = itemRev == null ? maxRevision > 0 : itemRev < maxRevision;
+        if (stale) return 'unchanged';
         const reason = (item.removed && item.removed.reason) || 'removed at the source';
-        const rows = await q.itemRows.all(item.id);
-        for (const s of rows) await q.removeSource.run(store.now(), reason, store.now(), s.id);
+        const rows = allRows.filter((s) => !s.removed_at);
+        for (const s of rows) {
+            const out = await q.removeSource.run(store.now(), reason, store.now(), itemRev, itemRev, s.id, itemRev, itemRev);
+            if (!out || !out.changes) continue;
+        }
         const touched = [...new Set(rows.map((s) => s.offer_id))];
         for (const id of touched) {
             const offer = await reads.get(id);
@@ -368,6 +390,8 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
     /** One item, inside the caller's transaction (the chassis' per-item savepoint). */
     async function importItem(item) {
         if (!item || item.category !== 'deals') return 'skipped:category';
+        if (!item.id) return 'skipped:category';
+        await guardItem(item.id);
         if (item.removed) return await removeItem(item);
         const retrievedAt = Date.parse(item.provenance && item.provenance.retrieved_at);
         if (!Number.isFinite(retrievedAt)) return 'skipped:no_observation_time';
@@ -376,16 +400,16 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
         const incomingVerbatim = keepsLinksVerbatim(item.source_key);
         const allRows = await q.itemAllRows.all(item.id);
         const maxRevision = allRows.reduce((m, s) => Math.max(m, Number(s.ref_revision) || 0), 0);
-        const itemRev = Number(item.revision);
-        const newerRevision = itemRev > maxRevision;
-        const staleRevision = Number.isFinite(itemRev) && itemRev < maxRevision;
+        const itemRev = revisionOf(item.revision);
+        const newerRevision = itemRev != null && itemRev > maxRevision;
+        const staleRevision = itemRev != null && itemRev < maxRevision;
         const wantedParts = new Set(list.map((c) => c.part));
         const droppedOffers = new Set();
         // Reconcile dropped parts only from a strictly newer complete revision: a stale replay must never remove a
         // current size, and independently removed sources (takedown, moderation) keep their removal.
         if (newerRevision) for (const s of allRows) {
             if (s.removed_at || wantedParts.has(s.ref_part || '')) continue;
-            await q.removeSource.run(store.now(), PART_DROPPED_REASON, store.now(), s.id);
+            await q.removeSource.run(store.now(), PART_DROPPED_REASON, store.now(), itemRev, itemRev, s.id, itemRev, itemRev);
             droppedOffers.add(s.offer_id);
         }
         const outcomes = [];
@@ -402,9 +426,9 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
                 const restorable = !!existing.removed_at && existing.removed_reason === PART_DROPPED_REASON
                     && newerRevision;
                 if (existing.removed_at && !restorable) { outcomes.push('unchanged'); continue; }
-                const advanced = item.revision > (existing.ref_revision || 0) || retrievedAt > (existing.retrieved_at || 0);
+                const advanced = (itemRev != null && itemRev > (existing.ref_revision || 0)) || retrievedAt > (existing.retrieved_at || 0);
                 if (!advanced) { outcomes.push('unchanged'); continue; }
-                const origin = item.revision > (existing.ref_revision || 0) ? 'import' : 'import_refresh';
+                const origin = itemRev != null && itemRev > (existing.ref_revision || 0) ? 'import' : 'import_refresh';
                 const offer = await reads.get(existing.offer_id);
                 if (restorable && offer && offer.origin === 'import' && offer.status === 'disabled'
                     && offer.disabled_by === 'svc:deals' && String(offer.disabled_reason || '').startsWith('source item changed:')) {
@@ -420,8 +444,10 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
                 const canMutateListing = !offerProtected || (incomingVerbatim && keepsLinksVerbatim(existing.source_key));
                 const nextSize = canMutateListing ? (c.variant ? String(c.variant.size).slice(0, 80) : null) : existing.variant_size;
                 const nextUrl = canMutateListing ? src.url : existing.url;
-                await q.bumpSource.run(Math.max(item.revision, existing.ref_revision || 0), Math.max(retrievedAt, existing.retrieved_at || 0), item.title,
-                    nextUrl, nextSize, store.now(), existing.id);
+                const nextRevision = Math.max(itemRev == null ? 0 : itemRev, existing.ref_revision || 0);
+                const bumped = await q.bumpSource.run(nextRevision, Math.max(retrievedAt, existing.retrieved_at || 0), item.title,
+                    nextUrl, nextSize, store.now(), existing.id, itemRev == null ? nextRevision : itemRev);
+                if (!bumped || !bumped.changes) { outcomes.push('unchanged'); continue; }
                 const obs = await offers.recordObservation(existing.offer_id, existing.id, c.obs, { origin, observedAt: retrievedAt, sourceRevision: item.revision });
                 const changed = ['observation'];
                 if (canMutateListing) {

@@ -452,6 +452,69 @@ const { sourceItem } = require('./helpers/mocks');
         assert.strictEqual(deal.deal_reason, 'price_drop');
     });
 
+
+    await check('badges and price history follow the displayed variant, not whichever size refreshed last', async () => {
+        const base = 'https://tied.example/products/boot';
+        const mk = (id, size, price, rev = 1, extra = {}) => sourceItem({ id, kind: 'offer', title: `Tied Boot - Size ${size}`,
+            url: `${base}?size=${size}`, retrievedAt: T0 - HOUR + rev * 1000, revision: rev,
+            fields: { price, currency: 'USD', availability: 'InStock', seller: 'Tied Shop', ...extra } });
+        const M = 'itm_01K5AAAAAAAAAAAAAAAAAAAAV1', S = 'itm_01K5AAAAAAAAAAAAAAAAAAAAV2';
+        t.sources.put(mk(M, 'M', '100.00'));
+        t.sources.put(mk(S, 'S', '50.00'));
+        let out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { created: 1, attached: 1 }, JSON.stringify(out));
+        // S (displayed, cheapest) drops from 50 to 40: its own history selects the deal.
+        t.sources.put(mk(S, 'S', '40.00', 2));
+        out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { updated: 1 }, JSON.stringify(out));
+        let deal = (await byStore('tied.example'))[0];
+        assert.strictEqual(deal.deal_reason, 'price_drop');
+
+        // M (not displayed, 90 > 40) refreshes with a list-price saving; it must not stamp its badge on the deal.
+        t.sources.put(mk(M, 'M', '90.00', 2, { list_price: '150.00' }));
+        out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { updated: 1 }, JSON.stringify(out));
+        deal = (await byStore('tied.example'))[0];
+        assert.strictEqual(deal.deal_reason, 'price_drop', 'the displayed S variant still sets the badge');
+        const json = await t.offerJson(deal.slug);
+        assert.strictEqual(json.latest_observation.price, '40.00');
+        assert.strictEqual(json.price_trend.observations, 2, 'the chart carries only the displayed variant history');
+        assert.deepStrictEqual([json.price_trend.latest.price, json.price_trend.first.price], ['40.00', '50.00']);
+        assert.strictEqual(json.observations.length, 2, 'the displayed history is not mixed with M observations');
+        assert.strictEqual((await t.ctx.store.db.prepare('SELECT COUNT(*) AS n FROM deal_price_observations WHERE offer_id = ?').get(deal.id)).n, 4,
+            'raw history still keeps every variant observation');
+    });
+
+    await check('a delayed deletion notice cannot remove a newer source revision, and deletions record their revision', async () => {
+        const id = 'itm_01K5AAAAAAAAAAAAAAAAAAAAW1';
+        const base = 'https://removal.example/products/lamp';
+        const item = (rev, removed = null) => sourceItem({ id, kind: 'offer', title: 'Removal Lamp', url: base,
+            retrievedAt: T0 - HOUR, revision: rev, removed, fields: { price: '30.00', currency: 'USD', seller: 'Lamp Shop' } });
+        t.sources.put(item(3));
+        let out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { created: 1 }, JSON.stringify(out));
+        const deal = (await byStore('removal.example'))[0];
+        const source = async () => await t.ctx.store.db.prepare('SELECT removed_at, ref_revision FROM deal_offer_sources WHERE offer_id = ?').get(deal.id);
+        assert.strictEqual((await source()).removed_at, null);
+        // A stale removal notice (revision 2 < current 3) is rejected whole.
+        t.sources.put(item(2, { at: new Date(T0).toISOString(), reason: 'old notice' }));
+        out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { unchanged: 1 }, JSON.stringify(out));
+        assert.strictEqual((await source()).removed_at, null, 'the stale deletion notice removed nothing');
+        // A current deletion (revision 4) removes the source and records that revision for later writers.
+        t.sources.put(item(4, { at: new Date(T0).toISOString(), reason: 'takedown' }));
+        out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { removed: 1 }, JSON.stringify(out));
+        const after = await source();
+        assert.ok(after.removed_at != null);
+        assert.strictEqual(Number(after.ref_revision), 4, 'the removal records the revision it acted on');
+        // A delayed older snapshot replay after removal cannot bump or restore anything.
+        t.sources.put(item(3));
+        out = await t.ctx.importer.pull();
+        assert.deepStrictEqual(out.outcomes, { unchanged: 1 }, JSON.stringify(out));
+        assert.ok((await source()).removed_at != null);
+    });
+
     await t.close();
     done();
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -130,13 +130,18 @@ function createOffers(deps) {
         // select a crawled offer and leaves that decision alone.
         if (origin === 'import' || origin === 'import_refresh') {
             // Raw observations stay in history; badges use eligible offers only (a cheaper sold-out variant cannot
-            // create a price drop or list-price badge).
-            // Compare the same variant source's own eligible history (different sizes are not one price history),
-            // leaving raw observations across all sources intact.
-            const eligible = (await reads.observations([offerId])).filter((o) => o.source_id === sourceId
+            // create a price drop or list-price badge). Tie the badge to the DISPLAYED offer's own eligible history
+            // (the variant source latestObservation picks, not whichever size refreshed last): different sizes are
+            // never one price history, and another size's refresh never overwrites the displayed deal's badge.
+            const root = await reads.root(await reads.get(offerId));
+            const targetId = root ? root.id : offerId;
+            const ids = root ? await reads.groupIds(root.id) : [offerId];
+            const latest = await reads.latestObservation(ids);
+            const displayedSourceId = latest && latest.source_id ? latest.source_id : sourceId;
+            const eligible = (await reads.observations(ids)).filter((o) => o.source_id === displayedSourceId
                 && !o.source_removed_at && isEligibleAvailability(o.availability));
             const reason = isDeal(eligible, Boolean(watchEvents && watchEvents.priceBelowMatched));
-            await db.prepare('UPDATE deal_offers SET deal_reason = ?, updated_at = ? WHERE id = ? AND deal_reason IS DISTINCT FROM ?').run(reason, now, offerId, reason);
+            await db.prepare('UPDATE deal_offers SET deal_reason = ?, updated_at = ? WHERE id = ? AND deal_reason IS DISTINCT FROM ?').run(reason, now, targetId, reason);
         }
         return obs;
     }
