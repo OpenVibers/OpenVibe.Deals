@@ -98,9 +98,10 @@ function renderPage(o) {
         site: 'deals',
         siteName: SITE_NAME,
         lang: o.lang,
-        // A title that already names the site is not suffixed again ("What shipped on OpenVibe.Deals · OpenVibe.Deals").
-        title: o.title ? (o.title.includes(SITE_NAME) ? o.title : `${o.title} · ${SITE_NAME}`) : SITE_NAME,
-        description: o.description || 'Deals submitted and voted on by the community, with source, price and freshness always shown.',
+        // A title that already names the site is not suffixed again ("What shipped on OpenVibe.Deals · OpenVibe.Deals");
+        // a long deal or product title keeps its full text instead of a clipped suffix when the suffix cannot fit.
+        title: o.title ? (o.title.includes(SITE_NAME) || o.title.length + SITE_NAME.length + 3 > 60 ? o.title : `${o.title} · ${SITE_NAME}`) : SITE_NAME,
+        description: o.description || 'Today\'s best deals, coupons and price drops — every price with its source and the time it was seen.',
         canonical: o.canonical,
         decision: o.decision,
         summary: o.summary,

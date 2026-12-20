@@ -189,8 +189,8 @@ function createDiscoveryRoutes({ config, store, publication, listings }) {
             sections: [
                 { title: 'Start here', links: [
                     { title: 'Front page', url: abs('/'), note: 'editors\' picks, newest, ending soon, under $20, categories, shops and crowdfunding' },
-                    { title: 'Hot deals', url: abs('/hot') }, { title: 'New deals', url: abs('/new') }, { title: 'Ending soon', url: abs('/ending') },
-                    { title: 'Editors\' picks', url: abs('/picks') }, { title: 'Categories', url: abs('/c') }, { title: 'Shops', url: abs('/at') },
+                    { title: 'Hot deals', url: abs('/hot'), note: 'the deals people are voting up right now' }, { title: 'New deals', url: abs('/new') }, { title: 'Ending soon', url: abs('/ending'), note: 'deals whose price or code is about to expire' },
+                    { title: 'Editors\' picks', url: abs('/picks'), note: 'deals the editors picked today' }, { title: 'Categories', url: abs('/c') }, { title: 'Shops', url: abs('/at') },
                     { title: 'Crowdfunding', url: abs('/crowdfunding'), note: 'one search across Kickstarter, Indiegogo, GoFundMe, Open Collective and more, and open-source campaigns with what they raised (/crowdfunding.json)', html: true },
                 ] },
                 { title: 'API', links: [{ title: 'OpenAPI document', url: abs('/openapi.json'), note: 'every public /api/v1 route' }] },
