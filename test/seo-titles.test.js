@@ -51,9 +51,11 @@ const page = (o) => String(renderPage({ decision, config, viewer: { kind: 'anony
         await check('llms.txt Start here links carry searched notes', async () => {
             const llms = await t.get('/llms.txt');
             assert.strictEqual(llms.status, 200);
-            assert.ok(llms.text.includes('- [Hot deals](https://openvibe.deals/hot.md): the deals people are voting up right now'), 'Hot deals note');
+            assert.ok(llms.text.includes('- [Hot deals](https://openvibe.deals/hot.md): all active deals ranked by votes, newer votes counting more'), 'Hot deals note describes the ranking accurately');
+            assert.ok(!llms.text.includes('voting up right now'), 'no claim that Hot shows only deals being voted up');
             assert.ok(llms.text.includes('- [Ending soon](https://openvibe.deals/ending.md): deals whose price or code is about to expire'), 'Ending soon note');
-            assert.ok(llms.text.includes('- [Editors\' picks](https://openvibe.deals/picks.md): deals the editors picked today'), 'Editors picks note');
+            assert.ok(llms.text.includes('- [Editors\' picks](https://openvibe.deals/picks.md): deals the editors picked, newest first'), 'Editors picks note makes no today claim');
+            assert.ok(!llms.text.includes('editors picked today'), 'no today claim on picks');
         });
     } finally {
         await t.close();
