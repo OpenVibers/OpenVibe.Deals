@@ -6,16 +6,24 @@
  * last good entry rather than blanking a public page, and with no entry at all the failure
  * propagates so the route answers honestly instead of inventing terms.
  *
- * Plan rules enforced at this border: only our own pages are targets (an https URL is required),
- * and never people — a `person` kind entry is dropped here even if the registry ever carried one.
+ * Plan rules enforced at this border: only our own pages are targets — https on an approved
+ * OpenVibe host (the registry's own `done()` host pattern in Network server/terms) — and never
+ * people: a `person` kind entry is dropped, and so is any destination under a member-profile
+ * route (/u/<name>, /members/<name>, /@<name>, …) whatever kind claims it. External https tool
+ * destinations the registry carries are dropped here too: the glossary presents every term as
+ * an OpenVibe concept, so it must never publish an off-network link as one.
  */
-const HTTPS = /^https:\/\//;
+const OV_HOST = /^([a-z0-9-]+\.)*openvibe\.[a-z]+$/i;
+const PROFILE_PATH = /^(\/(u|users?|members?|people|profiles?)\/[^/]+|\/@[^/]+)/i;
 
 function cleanTerm(t) {
     if (!t || typeof t !== 'object') return null;
     const label = typeof t.label === 'string' ? t.label.trim() : '';
     const url = typeof t.url === 'string' ? t.url.trim() : '';
-    if (!label || !HTTPS.test(url)) return null;
+    if (!label) return null;
+    let parsed;
+    try { parsed = new URL(url); } catch { return null; }
+    if (parsed.protocol !== 'https:' || !OV_HOST.test(parsed.hostname) || PROFILE_PATH.test(parsed.pathname)) return null;
     const kind = typeof t.kind === 'string' && t.kind.trim() ? t.kind.trim() : 'concept';
     if (kind === 'person') return null;
     return {

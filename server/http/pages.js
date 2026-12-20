@@ -292,7 +292,7 @@ function createPages(ctx) {
     const glossaryPage = (data) => ({
         title: 'Glossary', description: 'Every term OpenVibe links to — sites, concepts, products, services and features — from the network registry.',
         decision: pageDecision('/glossary'), canonical: `${config.baseUrl}/glossary`,
-        jsonLd: [glossaryView.glossaryJsonLd({ terms: data.terms, version: data.version, url: `${config.baseUrl}/glossary` })],
+        jsonLd: oneGraph([glossaryView.glossaryJsonLd({ terms: data.terms, version: data.version, url: `${config.baseUrl}/glossary` })]),
         body: glossaryView.glossaryBody(data),
     });
     router.get('/glossary', wrap(async (req, res) => {
