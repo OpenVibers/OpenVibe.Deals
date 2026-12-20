@@ -9,11 +9,11 @@
   "domain": "openvibe.deals",
   "contracts": "openvibe-contracts v0.478.0",
   "sdk": "openvibe-sdk v0.227.0",
-  "shared": "openvibe-shared v4.476.0",
+  "shared": "openvibe-shared v4.477.0",
   "packages": [
     "openvibe-publishing v1.12.3",
     "openvibe-contracts v0.478.0",
-    "openvibe-shared v4.476.0",
+    "openvibe-shared v4.477.0",
     "openvibe-sdk v0.227.0"
   ],
   "capabilities": [
