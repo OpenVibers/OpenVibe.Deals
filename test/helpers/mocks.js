@@ -69,6 +69,18 @@ async function startNetwork() {
             return json(404, { code: 'identity.not_found' });
         }
         if (req.url === '/internal/notifications/push' && req.method === 'POST') return json(200, { ok: true });
+        // The term registry (Network /api/v1/terms) for /glossary tests: approved origins, an
+        // unapproved openvibe.* look-alike, an external tool, and profile destinations in two
+        // shapes — the client's border rules decide which survive.
+        if (req.url === '/api/v1/terms' && req.method === 'GET') return json(200, { version: 'mock-v1', terms: [
+            { id: 'site:live', label: 'OpenVibe.Live', url: 'https://live.openvibe.network/', kind: 'site', site: 'live', summary: 'Watch live streams.' },
+            { id: 'concept:shoes', label: 'Open Shoes', url: 'https://open.shoes/guide', kind: 'concept', site: 'shoes', summary: 'Shoes, openly.' },
+            { id: 'service:openre', label: 'OpenRe Stream', url: 'https://openre.stream/', kind: 'service', site: 'openre', summary: 'Streams, openly.' },
+            { id: 'tool:ext', label: 'External Tool', url: 'https://tool.example/app', kind: 'tool', site: 'tools', summary: 'Not ours.' },
+            { id: 'concept:fake', label: 'OpenVibe Pharmacy', url: 'https://openvibe.pharmacy/', kind: 'concept', site: 'fake', summary: 'Not an approved origin.' },
+            { id: 'concept:profile-api', label: 'Bob Profile', url: 'https://openvibe.network/api/v1/profiles/bob', kind: 'concept', site: 'network', summary: 'A person.' },
+            { id: 'concept:profile-u', label: 'Ada Profile', url: 'https://openvibe.network/u/ada', kind: 'concept', site: 'network', summary: 'A person.' },
+        ] });
         return json(404, { error: 'not found' });
     });
     issuer = srv.url;

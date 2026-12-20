@@ -7,14 +7,44 @@
  * propagates so the route answers honestly instead of inventing terms.
  *
  * Plan rules enforced at this border: only our own pages are targets — https on an approved
- * OpenVibe host (the registry's own `done()` host pattern in Network server/terms) — and never
- * people: a `person` kind entry is dropped, and so is any destination under a member-profile
- * route (/u/<name>, /members/<name>, /@<name>, …) whatever kind claims it. External https tool
- * destinations the registry carries are dropped here too: the glossary presents every term as
- * an OpenVibe concept, so it must never publish an off-network link as one.
+ * OpenVibe origin (the owned-zones list Network's sso-owned.js trusts, mirrored below: an
+ * `openvibe.*` pattern would also trust openvibe.<anything> anyone can register, and would miss
+ * approved non-openvibe origins like open.shoes and openre.stream) — and never people: a
+ * `person` kind entry is dropped, and so is any destination under a member-profile route
+ * (/u/<name>, /members/<name>, /@<name>, /api/v1/profiles/<name>, … — matched as a path segment
+ * anywhere) whatever kind claims it. External https tool destinations the registry carries are
+ * dropped here too: the glossary presents every term as an OpenVibe concept, so it must never
+ * publish an off-network link as one.
  */
-const OV_HOST = /^([a-z0-9-]+\.)*openvibe\.[a-z]+$/i;
-const PROFILE_PATH = /^(\/(u|users?|members?|people|profiles?)\/[^/]+|\/@[^/]+)/i;
+// The zones OpenVibe owns (mirrors Network server/auth/sso-owned.js OWNED_ZONES; keep in step).
+const OWNED_ZONES = [
+    'openvibe.network', 'openvibe.live', 'openvibe.tools', 'openvibe.media', 'openvibe.games', 'openvibe.community', 'openvibe.space',
+    'openvibe.chat', 'openvibe.codes', 'openvibe.blog', 'openvibe.wiki', 'openvibe.news', 'openvibe.reviews',
+    'openvibe.tips', 'openvibe.vip', 'openvibe.trade', 'openvibe.host', 'openvibe.deals', 'openvibe.coupons',
+    'openre.stream',
+    'open.shoes', 'openvibe.today', 'openvibe.vision', 'openvibe.domains', 'openvibe.report', 'openvibe.meme', 'openvibe.casino', 'openvibe.surf', 'openvibe.fun', 'openvibe.tours', 'openvibe.exchange', 'openvibe.cam', 'openvibe.design',
+    'openvibe.computer', 'openvibe.email', 'openvibe.link', 'openvibe.locker', 'openvibe.my', 'openvibe.party', 'openvibe.studio',
+    'openvibe.compare', 'openvibe.directory',
+    'openvibe.markets', 'openvibe.expert', 'openvibe.finance',
+];
+// Zones whose subdomains are people's own content (tenant sites, share hosts): apex only.
+const USER_CONTENT_ZONES = new Set(['openvibe.host', 'openvibe.link']);
+const CONNECT_HOSTS = new Set(['connect.openvibe.website', 'connect.openvibe.link']);
+// Every exact host a service manifest lists (openvibe-contracts manifests' `domains`), as in
+// sso-owned.js — sites added since the hand list (openvibe.video, .help, …) arrive through it.
+const MANIFEST_HOSTS = (() => {
+    try {
+        const { services } = require('openvibe-contracts');
+        return new Set(services.manifests.flatMap((m) => (m.domains || []).map((d) => String((d && d.domain) || d).toLowerCase())));
+    } catch { return new Set(); }
+})();
+const isApprovedHost = (hostname) => {
+    const h = String(hostname || '').toLowerCase();
+    if (/--[^.]+\.openvibe\.(?:link|website)$/.test(h)) return false; // tenant share hosts
+    return CONNECT_HOSTS.has(h) || MANIFEST_HOSTS.has(h)
+        || OWNED_ZONES.some((z) => h === z || (h.endsWith(`.${z}`) && !USER_CONTENT_ZONES.has(z)));
+};
+const PROFILE_PATH = /(^|\/)((u|users?|members?|people|profiles?)\/[^/]+|@[^/]+)/i;
 
 function cleanTerm(t) {
     if (!t || typeof t !== 'object') return null;
@@ -23,7 +53,7 @@ function cleanTerm(t) {
     if (!label) return null;
     let parsed;
     try { parsed = new URL(url); } catch { return null; }
-    if (parsed.protocol !== 'https:' || !OV_HOST.test(parsed.hostname) || PROFILE_PATH.test(parsed.pathname)) return null;
+    if (parsed.protocol !== 'https:' || !isApprovedHost(parsed.hostname) || PROFILE_PATH.test(parsed.pathname)) return null;
     const kind = typeof t.kind === 'string' && t.kind.trim() ? t.kind.trim() : 'concept';
     if (kind === 'person') return null;
     return {

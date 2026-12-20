@@ -18,6 +18,13 @@ const { glossaryBody, glossaryJsonLd } = require('../server/render/glossary');
     assert.strictEqual(cleanTerm({ label: 'Ada', url: 'https://openvibe.network/u/ada', kind: 'concept' }), null, 'profile routes dropped regardless of kind');
     assert.strictEqual(cleanTerm({ label: 'Ada Lovelace', url: 'https://openvibe.network/members/ada', kind: 'concept' }), null, 'member routes dropped regardless of kind');
     assert.strictEqual(cleanTerm({ label: 'Ada', url: 'https://live.openvibe.network/@ada', kind: 'site' }), null, '@handle routes dropped regardless of kind');
+    assert.strictEqual(cleanTerm({ label: 'Bob', url: 'https://openvibe.network/api/v1/profiles/bob', kind: 'concept' }), null, 'API profile destinations dropped regardless of kind');
+    assert.strictEqual(cleanTerm({ label: 'OpenVibe Pharmacy', url: 'https://openvibe.pharmacy/', kind: 'concept' }), null, 'unapproved openvibe.* origins dropped (anyone can register one)');
+    assert.strictEqual(cleanTerm({ label: 'Tenant', url: 'https://someone.openvibe.host/', kind: 'site' }), null, 'user-content zone subdomains are people\'s own content, not approved origins');
+    assert.strictEqual(cleanTerm({ label: 'Share', url: 'https://abc--xyz.openvibe.link/', kind: 'feature' }), null, 'tenant share hosts dropped');
+    assert.ok(cleanTerm({ label: 'Open Shoes', url: 'https://open.shoes/guide', kind: 'concept' }), 'approved non-openvibe origin open.shoes kept');
+    assert.ok(cleanTerm({ label: 'OpenRe Stream', url: 'https://openre.stream/', kind: 'service' }), 'approved openre.stream kept');
+    assert.ok(cleanTerm({ label: 'OpenVibe Video', url: 'https://openvibe.video/watch/1', kind: 'site' }), 'manifest-listed origin kept');
     assert.strictEqual(cleanTerm({ label: '  ', url: 'https://openvibe.network/' }), null, 'labelless dropped');
     assert.strictEqual(cleanTerm(null), null);
     assert.deepStrictEqual(
@@ -86,10 +93,10 @@ const { glossaryBody, glossaryJsonLd } = require('../server/render/glossary');
     const ld = glossaryJsonLd({ terms: first.terms, version: 'v42', url: 'https://deals.openvibe.network/glossary' });
     assert.strictEqual(ld['@type'], 'DefinedTermSet');
     assert.strictEqual(ld.version, 'v42');
-    assert.deepStrictEqual(ld.hasPart, [
+    assert.deepStrictEqual(ld.hasDefinedTerm, [
         { '@type': 'DefinedTerm', name: 'OpenVibe.Live', url: 'https://live.openvibe.network/', description: 'Watch live streams.' },
         { '@type': 'DefinedTerm', name: 'OpenVibe Connect', url: 'https://connect.openvibe.link/', description: 'Share one port.' },
-    ]);
+    ], 'DefinedTermSet links its terms with hasDefinedTerm (Schema.org), not hasPart');
 
     // Rendered output: pages.js wraps the node with layout.oneGraph so the served script carries
     // the Schema.org @context once, over the DefinedTermSet in @graph (review round on #541).

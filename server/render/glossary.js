@@ -42,7 +42,7 @@ function glossaryJsonLd({ terms = [], version = '', url = '' } = {}) {
         name: 'OpenVibe glossary',
         url,
         ...(version ? { version } : {}),
-        hasPart: terms.map((t) => ({
+        hasDefinedTerm: terms.map((t) => ({
             '@type': 'DefinedTerm',
             name: t.label,
             url: t.url,
