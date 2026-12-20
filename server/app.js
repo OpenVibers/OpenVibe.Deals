@@ -46,6 +46,7 @@ const settingsLib = require('./settings');
 const { verifyServiceToken } = require('openvibe-sdk/auth');
 const accountDataLib = require('./domain/account-data');
 const { createNetworkSender } = require('openvibe-sdk/account-data');
+const { createAnalyticsCollector } = require('./analytics');
 const { createDealsReadiness } = require('./observability');
 const { createActorLimits } = require('./http/actor-limits');
 const { createWorker } = require('./worker');
@@ -165,6 +166,9 @@ async function createApp(opts = {}) {
     // none. server/index.js flushes it every minute and on stop, and keeps the table to 14 days.
     ctx.telemetry = createHttpTelemetry({ service: 'deals', sink: opts.telemetrySink || createPgTelemetrySink({ db: store.db, log }), skipPrefixes: ['/shared'], intervalMs: 60_000 });
     app.use(ctx.telemetry.middleware());
+    // Request analytics (plan-analytics-1219 P1): env-gated; unset or half-configured mounts nothing.
+    ctx.analytics = createAnalyticsCollector({ config, fetchImpl, log });
+    if (ctx.analytics) app.use(ctx.analytics);
     app.locals.ctx = ctx;
     // Per-actor limits (http/actor-limits.js) for the API and the page forms, counted once each router
     // resolved req.viewer; the per-address limits below and the per-person abuse controls stay.
