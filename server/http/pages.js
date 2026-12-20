@@ -21,6 +21,7 @@ const showcase = require('openvibe-shared/showcase');
  *   GET  /mod                    moderators: flags (incl. vote rings), reviews, possible duplicates
  *   POST /mod/offers/:slug/(merge|unmerge|disable|enable|review|expire), /mod/flags/:id/(resolve|dismiss)
  *   GET  /feed.xml /atom.xml /feed.json   newest active deals
+ *   GET  /glossary             every term the network registry links to (plan-link-graph piece 7)
  *
  * Caching: only pages rendered for an ANONYMOUS visitor are `public, max-age=60`; everything else
  * is `private, no-store`. Pages vary on Cookie and Authorization.
@@ -36,6 +37,8 @@ const { renderPage, SITE_SUMMARY, oneGraph } = require('../render/layout');
 const sharedSeo = require('openvibe-shared/seo');
 const views = require('../render/views');
 const home = require('../render/home');
+const { createTermsClient } = require('../clients/terms');
+const glossaryView = require('../render/glossary');
 const { csrfToken, checkCsrf } = require('../auth/forms');
 const { ApiError, iso } = require('../domain/values');
 const { ttlCache } = require('./ttl-cache');
@@ -282,6 +285,28 @@ function createPages(ctx) {
         body: frame.updatesBody({ service: 'deals', siteName: 'OpenVibe.Deals' }) + `<script src="${ovServe.url('shipped.js')}" defer></script>`,
     });
     router.get('/updates', (req, res) => send(req, res, 200, updatesPage(), { cacheable: true }));
+    // Glossary (plan-link-graph-1218 piece 7): the network term registry as an indexable page,
+    // with DefinedTermSet structured data. The registry is cached in-process (see clients/terms);
+    // a refresh failure with no good entry answers 503 honestly rather than inventing terms.
+    const termsClient = createTermsClient({ networkUrl: config.networkUrl });
+    const glossaryPage = (data) => ({
+        title: 'Glossary', description: 'Every term OpenVibe links to — sites, concepts, products, services and features — from the network registry.',
+        decision: pageDecision('/glossary'), canonical: `${config.baseUrl}/glossary`,
+        jsonLd: [glossaryView.glossaryJsonLd({ terms: data.terms, version: data.version, url: `${config.baseUrl}/glossary` })],
+        body: glossaryView.glossaryBody(data),
+    });
+    router.get('/glossary', wrap(async (req, res) => {
+        let data;
+        try { data = await termsClient.list(); }
+        catch {
+            return send(req, res, 503, {
+                title: 'Glossary unavailable', description: 'The network glossary could not be loaded just now.',
+                decision: pageDecision('/glossary', { indexable: false }), canonical: `${config.baseUrl}/glossary`,
+                body: `<h1>Glossary</h1><p>The network glossary could not be loaded just now. Please try again in a little while.</p>`,
+            });
+        }
+        send(req, res, 200, glossaryPage(data), { cacheable: true });
+    }));
     router.get('/new', sendList('new'));
 
     // ── offers ──────────────────────────────────────────────
