@@ -19,6 +19,15 @@ const { glossaryBody, glossaryJsonLd } = require('../server/render/glossary');
     assert.strictEqual(cleanTerm({ label: 'Ada Lovelace', url: 'https://openvibe.network/members/ada', kind: 'concept' }), null, 'member routes dropped regardless of kind');
     assert.strictEqual(cleanTerm({ label: 'Ada', url: 'https://live.openvibe.network/@ada', kind: 'site' }), null, '@handle routes dropped regardless of kind');
     assert.strictEqual(cleanTerm({ label: 'Bob', url: 'https://openvibe.network/api/v1/profiles/bob', kind: 'concept' }), null, 'API profile destinations dropped regardless of kind');
+    for (const origin of ['https://openvibe.live', 'https://live.openvibe.network']) {
+        for (const suffix of ['exampleviewer', 'by-subject/usr_01J00000000000000000000000']) {
+            for (const kind of ['site', 'concept', 'feature', 'person', undefined]) {
+                assert.strictEqual(cleanTerm({ label: 'Example profile', url: `${origin}/api/streams/channel/${suffix}`, kind }), null,
+                    `a Live channel profile is not a term (${suffix}, ${kind})`);
+            }
+        }
+        assert.ok(cleanTerm({ label: 'Streaming help', url: `${origin}/help`, kind: 'feature' }), 'ordinary Live page retained');
+    }
     assert.strictEqual(cleanTerm({ label: 'OpenVibe Pharmacy', url: 'https://openvibe.pharmacy/', kind: 'concept' }), null, 'unapproved openvibe.* origins dropped (anyone can register one)');
     assert.strictEqual(cleanTerm({ label: 'Tenant', url: 'https://someone.openvibe.host/', kind: 'site' }), null, 'user-content zone subdomains are people\'s own content, not approved origins');
     assert.strictEqual(cleanTerm({ label: 'Share', url: 'https://abc--xyz.openvibe.link/', kind: 'feature' }), null, 'tenant share hosts dropped');

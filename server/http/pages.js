@@ -44,6 +44,7 @@ const { ApiError, iso } = require('../domain/values');
 const { ttlCache } = require('./ttl-cache');
 
 const PER_PAGE = 25;
+class GlossaryUnavailable extends Error {}
 
 // The one Share sheet (openvibe-shared ov-share.js): its stylesheet and script, and the gate that draws itself from
 // markup. A page with a Share button needs the shared navbar, which loads the sheet on the first press.
@@ -289,23 +290,32 @@ function createPages(ctx) {
     // with DefinedTermSet structured data. The registry is cached in-process (see clients/terms);
     // a refresh failure with no good entry answers 503 honestly rather than inventing terms.
     const termsClient = createTermsClient({ networkUrl: config.networkUrl });
-    const glossaryPage = (data) => ({
-        title: 'Glossary', description: 'Every term OpenVibe links to — sites, concepts, products, services and features — from the network registry.',
-        decision: pageDecision('/glossary'), canonical: `${config.baseUrl}/glossary`,
-        jsonLd: oneGraph([glossaryView.glossaryJsonLd({ terms: data.terms, version: data.version, url: `${config.baseUrl}/glossary` })]),
-        body: glossaryView.glossaryBody(data),
-    });
-    router.get('/glossary', wrap(async (req, res) => {
+    const glossaryPage = async () => {
         let data;
         try { data = await termsClient.list(); }
-        catch {
+        catch { throw new GlossaryUnavailable('The network glossary could not be loaded just now.'); }
+        const canonical = seo.canonicalUrl(config.baseUrl, '/glossary');
+        return {
+            title: 'Glossary', description: 'Every term OpenVibe links to — sites, concepts, products, services and features — from the network registry.',
+            decision: pageDecision('/glossary'), canonical, agent: true,
+            jsonLd: oneGraph([glossaryView.glossaryJsonLd({ terms: data.terms, version: data.version, url: canonical })]),
+            body: glossaryView.glossaryBody(data),
+        };
+    };
+    router.get('/glossary', wrap(async (req, res) => {
+        res.vary('Accept');
+        let page;
+        try { page = await glossaryPage(); }
+        catch (err) {
+            if (!(err instanceof GlossaryUnavailable)) throw err;
+            res.set('Retry-After', '30');
             return send(req, res, 503, {
-                title: 'Glossary unavailable', description: 'The network glossary could not be loaded just now.',
-                decision: pageDecision('/glossary', { indexable: false }), canonical: `${config.baseUrl}/glossary`,
-                body: `<h1>Glossary</h1><p>The network glossary could not be loaded just now. Please try again in a little while.</p>`,
+                title: 'Glossary unavailable', description: err.message,
+                decision: pageDecision('/glossary', { indexable: false }), canonical: seo.canonicalUrl(config.baseUrl, '/glossary'),
+                body: '<h1>Glossary unavailable</h1><p>The network glossary could not be loaded just now. Please try again in a little while.</p>',
             });
         }
-        send(req, res, 200, glossaryPage(data), { cacheable: true });
+        send(req, res, 200, page, { cacheable: true });
     }));
     router.get('/new', sendList('new'));
 
@@ -799,11 +809,11 @@ function createPages(ctx) {
     const publicViews = {
         home: homeData, list: listPage, offer: offerBySlug, product: productPage,
         store: storePage, sellers: sellersIndexPage, seller: sellerPage,
-        categories: categoriesIndexPage, category: categoryPage, updates: updatesPage,
+        categories: categoriesIndexPage, category: categoryPage, updates: updatesPage, glossary: glossaryPage,
     };
 
     // The shared builds the worker keeps warm (server/worker.js): each refreshes on its own TTL.
     return { router, notFound, messagePage, publicViews, warm: [homeData, hotData] };
 }
 
-module.exports = { createPages };
+module.exports = { createPages, GlossaryUnavailable };

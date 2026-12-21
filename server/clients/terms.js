@@ -12,7 +12,7 @@
  * approved non-openvibe origins like open.shoes and openre.stream) — and never people: a
  * `person` kind entry is dropped, and so is any destination under a member-profile route
  * (/u/<name>, /members/<name>, /@<name>, /api/v1/profiles/<name>, … — matched as a path segment
- * anywhere) whatever kind claims it. External https tool destinations the registry carries are
+ * anywhere, including Live's username and subject channel APIs) whatever kind claims it. External https tool destinations the registry carries are
  * dropped here too: the glossary presents every term as an OpenVibe concept, so it must never
  * publish an off-network link as one.
  */
@@ -46,6 +46,9 @@ const isApprovedHost = (hostname) => {
 };
 const PROFILE_PATH = /(^|\/)((u|users?|members?|people|profiles?)\/[^/]+|@[^/]+)/i;
 
+// Live exposes a person's channel profile by username or subject. Exclude both regardless of registry kind.
+const LIVE_CHANNEL_PROFILE = /^\/api\/streams\/channel\/[^/]+/i;
+
 function cleanTerm(t) {
     if (!t || typeof t !== 'object') return null;
     const label = typeof t.label === 'string' ? t.label.trim() : '';
@@ -53,7 +56,7 @@ function cleanTerm(t) {
     if (!label) return null;
     let parsed;
     try { parsed = new URL(url); } catch { return null; }
-    if (parsed.protocol !== 'https:' || !isApprovedHost(parsed.hostname) || PROFILE_PATH.test(parsed.pathname)) return null;
+    if (parsed.protocol !== 'https:' || !isApprovedHost(parsed.hostname) || PROFILE_PATH.test(parsed.pathname) || LIVE_CHANNEL_PROFILE.test(parsed.pathname)) return null;
     const kind = typeof t.kind === 'string' && t.kind.trim() ? t.kind.trim() : 'concept';
     if (kind === 'person') return null;
     return {
