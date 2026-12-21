@@ -14,8 +14,8 @@ const cases = [
     ['/glossary', {}, false],
     ['/glossary', { accept: 'text/html;q=1, text/markdown;q=0.2' }, false],
     ['/glossary', { accept: 'text/markdown;q=0, */*;q=0.4' }, false],
-    ['/glossary.md', {}, true],
-    ['/glossary?format=markdown', {}, true],
+    ['/glossary.md', { accept: 'text/html' }, true],
+    ['/glossary?format=markdown', { accept: 'text/html' }, true],
     ['/glossary', markdown, true],
     ['/glossary', { accept: 'text/html;q=0.4, text/markdown;q=0.8' }, true],
 ];
@@ -23,6 +23,18 @@ const hasVary = (headers) => {
     const vary = (headers.get('vary') || '').toLowerCase().split(/,\s*/);
     for (const name of ['accept', 'cookie', 'authorization']) assert.ok(vary.includes(name), `missing Vary: ${name}`);
 };
+// The canonical redirect must keep query-format overrides and apply before either router.
+async function getGlossary(t, url, options, trailingSlash) {
+    if (trailingSlash) {
+        const alias = url.replace(/^(\/glossary(?:\.md)?)/, '$1/');
+        const redirect = await t.get(alias, options);
+        assert.equal(redirect.status, 308, `${options.method || 'GET'} ${alias}`);
+        assert.equal(redirect.headers.get('location'), url, alias);
+        hasVary(redirect.headers);
+        if (options.method === 'HEAD') assert.equal(redirect.text, '', alias);
+    }
+    return t.get(url, options);
+}
 const excluded = ['tool.example', 'openvibe.pharmacy', '/api/v1/profiles/bob', 'https://openvibe.network/u/ada',
     '/api/streams/channel/exampleviewer', '/api/streams/channel/by-subject/', 'Sample username profile', 'Sample subject profile'];
 
@@ -57,9 +69,9 @@ const excluded = ['tool.example', 'openvibe.pharmacy', '/api/v1/profiles/bob', '
         assert.match(res.headers.get('link'), /<https:\/\/openvibe.deals\/glossary\.md>; rel="alternate"; type="text\/markdown"/);
         assert.match(res.text, /<link rel="alternate" type="text\/markdown" href="https:\/\/openvibe.deals\/glossary\.md">/);
         assert.match(res.headers.get('cache-control'), /public, max-age=60/);
-        for (const [url, headers, isMd] of cases) {
-            const get = await t.get(url, { headers });
-            const head = await t.get(url, { headers, method:'HEAD' });
+        for (const trailingSlash of [false, true]) for (const [url, headers, isMd] of cases) {
+            const get = await getGlossary(t, url, { headers }, trailingSlash);
+            const head = await getGlossary(t, url, { headers, method: 'HEAD' }, trailingSlash);
             assert.equal(get.status, 200, url);
             assert.equal(head.status, get.status, url);
             assert.equal(head.text, '', url);
@@ -74,8 +86,8 @@ const excluded = ['tool.example', 'openvibe.pharmacy', '/api/v1/profiles/bob', '
             }
         }
         const reader = t.network.addUser('glossaryreader');
-        for (const as of [reader, t.network.userToken(reader)]) {
-            const member = await t.get('/glossary', { as, headers: cases[1][1] });
+        for (const trailingSlash of [false, true]) for (const as of [reader, t.network.userToken(reader)]) {
+            const member = await getGlossary(t, '/glossary', { as, headers: cases[1][1] }, trailingSlash);
             assert.equal(member.status, 200);
             assert.match(member.headers.get('content-type'), /^text\/html/);
             assert.match(member.headers.get('cache-control'), /private, no-store/);
@@ -94,12 +106,18 @@ const excluded = ['tool.example', 'openvibe.pharmacy', '/api/v1/profiles/bob', '
         // Warm last-good snapshot is shared across representations. Restart clears that snapshot,
         // so the same loopback outage then proves cold 503 instead of an absent twin.
         t.network.setTermsDown(true);
-        assert.equal((await t.get('/glossary.md')).status, 200);
-        assert.equal((await t.get('/glossary')).status, 200);
-        await t.restart();
-        for (const [url, headers, isMd] of cases) {
+        for (const trailingSlash of [false, true]) for (const [url, headers, isMd] of cases) {
             for (const method of ['GET', 'HEAD']) {
-                const result = await t.get(url, { headers, method });
+                const result = await getGlossary(t, url, { headers, method }, trailingSlash);
+                assert.equal(result.status, 200, `warm fallback: ${method} ${url}`);
+                assert.match(result.headers.get('content-type'), isMd ? /^text\/markdown/ : /^text\/html/);
+                hasVary(result.headers);
+            }
+        }
+        await t.restart();
+        for (const trailingSlash of [false, true]) for (const [url, headers, isMd] of cases) {
+            for (const method of ['GET', 'HEAD']) {
+                const result = await getGlossary(t, url, { headers, method }, trailingSlash);
                 assert.equal(result.status, 503, `${method} ${url}`);
                 assert.match(result.headers.get('content-type'), isMd ? /^text\/markdown/ : /^text\/html/);
                 assert.match(result.headers.get('cache-control'), /private, no-store/);
@@ -111,9 +129,15 @@ const excluded = ['tool.example', 'openvibe.pharmacy', '/api/v1/profiles/bob', '
             }
         }
         t.network.setTermsDown(false);
-        assert.equal((await t.get('/glossary.md')).status, 200, 'healthy retry restores the Markdown page');
-        assert.equal((await t.get('/glossary')).status, 200, 'healthy retry restores the HTML page');
-        console.log('glossary-http: profile isolation in HTML/JSON-LD/Markdown, discovery catalogs, browser-vary partition, cold/warm/recovered GET and HEAD passed');
+        for (const trailingSlash of [false, true]) for (const [url, headers, isMd] of cases) {
+            for (const method of ['GET', 'HEAD']) {
+                const result = await getGlossary(t, url, { headers, method }, trailingSlash);
+                assert.equal(result.status, 200, `recovered: ${method} ${url}`);
+                assert.match(result.headers.get('content-type'), isMd ? /^text\/markdown/ : /^text\/html/);
+                hasVary(result.headers);
+            }
+        }
+        console.log('glossary-http: profile isolation in HTML/JSON-LD/Markdown, discovery catalogs, response Vary partition, cold/warm/recovered GET and HEAD passed');
     } finally {
         await t.close();
     }

@@ -307,12 +307,15 @@ async function createApp(opts = {}) {
     });
     const agentDiscoveryPaths = new Set(['/.well-known/agent.json', '/.well-known/mcp.json', '/.well-known/mcp']);
     app.use((req, res, next) => {
-        if ((req.method === 'GET' || req.method === 'HEAD') && (req.path === '/glossary' || req.path === '/glossary.md')) {
-            // Keep signed-in HTML in the page router, even when Markdown appears lower in Accept.
+        if ((req.method === 'GET' || req.method === 'HEAD') && /^\/glossary(?:\.md)?\/?$/.test(req.path)) {
             res.vary('Accept');
             res.vary('Cookie');
             res.vary('Authorization');
-            const named = req.path === '/glossary.md' || new URL(req.url, 'http://localhost').searchParams.get('format') === 'markdown';
+            const url = new URL(req.url, 'http://localhost');
+            // Canonicalize before choosing the representation; keep explicit query-format requests.
+            if (req.path.endsWith('/')) return res.redirect(308, req.path.slice(0, -1) + url.search);
+            // Keep signed-in HTML in the page router, even when Markdown appears lower in Accept.
+            const named = req.path === '/glossary.md' || url.searchParams.get('format') === 'markdown';
             return named || req.accepts(['html', 'text/markdown']) === 'text/markdown' ? agentLayer(req, res, next) : next();
         }
         const twin = req.path.endsWith('.md') || req.query.format === 'markdown' || String(req.headers.accept || '').includes('text/markdown');
