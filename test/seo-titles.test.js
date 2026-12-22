@@ -60,19 +60,21 @@ const page = (o) => String(renderPage({ decision, config, viewer: { kind: 'anony
         // Review of 5043239 (1): Hot ranks by the vote score divided by the deal's age, not by when the votes arrived.
         await check('Hot is described as score against the deal\'s age, never as newer votes counting more', async () => {
             const llms = await t.get('/llms.txt');
-            assert.ok(llms.text.includes('- [Hot deals](https://openvibe.deals/hot.md): all active deals ranked by vote score divided by the deal\'s age (hot@1), so with the same score a newer deal ranks higher; when the votes arrived does not count'), 'Hot note');
+            assert.ok(llms.text.includes('- [Hot deals](https://openvibe.deals/hot.md): active deals ranked by signed vote score adjusted for the deal\'s age (hot@1); vote recency adds no bonus'), 'Hot note');
             const hot = await t.get('/hot');
             const hotMd = await t.get('/hot.md');
             for (const [where, body] of [['llms.txt', llms.text], ['/hot', hot.text], ['/hot.md', hotMd.text]]) {
                 assert.ok(!/newer votes? (counting|counts|moves)/i.test(body), `${where} claims newer votes count more`);
             }
-            assert.ok(hot.text.includes('with the same votes, a newer deal ranks higher'), '/hot intro');
-            assert.ok(hotMd.text.includes('when a vote was cast does not change it'), '/hot.md explains the order');
-            // The words match the formula: the same score ranks a newer deal higher, and no vote time is an input.
+            assert.ok(hot.text.includes('Ranked by community vote score and how long ago each deal was first seen.'), '/hot intro');
+            assert.ok(hotMd.text.includes('Vote recency adds no bonus.'), '/hot.md explains the order');
+            // A signed score is adjusted by age; positive and negative rankings differ.
             const t0 = Date.UTC(2026, 11, 1);
-            const older = formula({ upWeight: 3, downWeight: 0, firstSeenAt: t0, t: t0 + 10 * 3600000 });
-            const newer = formula({ upWeight: 3, downWeight: 0, firstSeenAt: t0 + 8 * 3600000, t: t0 + 10 * 3600000 });
-            assert.ok(newer.hot > older.hot, 'same score, newer deal ranks higher');
+            const byAge = (upWeight, downWeight, hours) => formula({ upWeight, downWeight, firstSeenAt: t0 + (10-hours) * 3600000, t: t0 + 10 * 3600000 }).hot;
+            assert.ok(byAge(3, 0, 2) > byAge(3, 0, 10), 'positive score: newer ranks higher');
+            assert.strictEqual(byAge(3, 3, 2), byAge(3, 3, 10), 'zero score: tied');
+            assert.ok(byAge(0, 3, 2) < byAge(0, 3, 10), 'negative score: older ranks higher');
+            assert.ok(!/with the same (votes|score)[^<\n]*newer deal ranks higher/i.test(hotMd.text));
         });
 
         // Review of 5043239 (2): Ending soon lists every active deal with a stated end within seven days, price or not.
@@ -84,8 +86,11 @@ const page = (o) => String(renderPage({ decision, config, viewer: { kind: 'anony
             const plain = await t.submit(alice, { url: 'https://shop.example/no-price-sale', title: 'Weekend sale, no price stated', expires_at: ends });
             const json = await t.offerJson(plain.slug);
             assert.strictEqual(json.latest_observation && json.latest_observation.price != null ? json.latest_observation.price : null, null, 'fixture states no price');
-            for (const path of ['/ending', '/ending.md']) {
-                const r = await t.get(path);
+            const expected = 'Deals whose source states an end in the next seven days, soonest first. Price and observation time are shown when available.';
+            const html = await t.get('/ending');
+            for (const name of ['description', 'og:description', 'twitter:description']) assert.strictEqual(metaOf(html.text, name), expected, name);
+            for (const [path, options] of [['/ending', {}], ['/ending.md', {}], ['/ending?format=markdown', {}], ['/ending', {headers:{Accept:'text/markdown'}}]]) {
+                const r = await t.get(path, options);
                 assert.strictEqual(r.status, 200, path);
                 assert.ok(r.text.includes('Weekend sale, no price stated'), `${path} lists the deal with a stated end and no price`);
             }

@@ -22,7 +22,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     assert.strictEqual(warm.status, 200);
     assert.ok(warm.text.includes('Hot cached one'));
     // UI note #192 (12-08): the intro says it in words; the formula's name and working are in a fold under it.
-    assert.ok(warm.text.includes('<p class="lede">Ranked by community votes against each deal&#39;s age: with the same votes, a newer deal ranks higher.') && !/<p class="lede">[^<]*hot@1/.test(warm.text), 'no formula name in the intro');
+    assert.ok(warm.text.includes('<p class="lede">Ranked by community vote score and how long ago each deal was first seen.') && !/<p class="lede">[^<]*hot@1/.test(warm.text), 'no formula name in the intro');
     assert.match(warm.text, /<details class="dl-how"><summary>How the order is worked out<\/summary><p>[^<]*hot@1/);
     assert.match(warm.headers.get('cache-control'), /public, max-age=60/);
 
