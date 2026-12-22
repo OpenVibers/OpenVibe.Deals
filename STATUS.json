@@ -8,13 +8,13 @@
   "port": 4840,
   "domain": "openvibe.deals",
   "contracts": "openvibe-contracts v0.487.0",
-  "sdk": "openvibe-sdk v0.236.0",
+  "sdk": "openvibe-sdk v0.237.0",
   "shared": "openvibe-shared v4.490.0",
   "packages": [
     "openvibe-publishing v1.12.3",
     "openvibe-contracts v0.487.0",
     "openvibe-shared v4.490.0",
-    "openvibe-sdk v0.236.0"
+    "openvibe-sdk v0.237.0"
   ],
   "capabilities": [
     "deals.offer.submit",
