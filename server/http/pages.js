@@ -21,6 +21,7 @@ const showcase = require('openvibe-shared/showcase');
  *   GET  /mod                    moderators: flags (incl. vote rings), reviews, possible duplicates
  *   POST /mod/offers/:slug/(merge|unmerge|disable|enable|review|expire), /mod/flags/:id/(resolve|dismiss)
  *   GET  /feed.xml /atom.xml /feed.json   newest active deals
+ *   GET  /glossary             every term the network registry links to (plan-link-graph piece 7)
  *
  * Caching: only pages rendered for an ANONYMOUS visitor are `public, max-age=60`; everything else
  * is `private, no-store`. Pages vary on Cookie and Authorization.
@@ -36,11 +37,14 @@ const { renderPage, SITE_SUMMARY, oneGraph } = require('../render/layout');
 const sharedSeo = require('openvibe-shared/seo');
 const views = require('../render/views');
 const home = require('../render/home');
+const { createTermsClient } = require('../clients/terms');
+const glossaryView = require('../render/glossary');
 const { csrfToken, checkCsrf } = require('../auth/forms');
 const { ApiError, iso } = require('../domain/values');
 const { ttlCache } = require('./ttl-cache');
 
 const PER_PAGE = 25;
+class GlossaryUnavailable extends Error {}
 
 // The one Share sheet (openvibe-shared ov-share.js): its stylesheet and script, and the gate that draws itself from
 // markup. A page with a Share button needs the shared navbar, which loads the sheet on the first press.
@@ -282,6 +286,37 @@ function createPages(ctx) {
         body: frame.updatesBody({ service: 'deals', siteName: 'OpenVibe.Deals' }) + `<script src="${ovServe.url('shipped.js')}" defer></script>`,
     });
     router.get('/updates', (req, res) => send(req, res, 200, updatesPage(), { cacheable: true }));
+    // Glossary (plan-link-graph-1218 piece 7): the network term registry as an indexable page,
+    // with DefinedTermSet structured data. The registry is cached in-process (see clients/terms);
+    // a refresh failure with no good entry answers 503 honestly rather than inventing terms.
+    const termsClient = createTermsClient({ networkUrl: config.networkUrl });
+    const glossaryPage = async () => {
+        let data;
+        try { data = await termsClient.list(); }
+        catch { throw new GlossaryUnavailable('The network glossary could not be loaded just now.'); }
+        const canonical = seo.canonicalUrl(config.baseUrl, '/glossary');
+        return {
+            title: 'Glossary', description: 'Every term OpenVibe links to — sites, concepts, products, services and features — from the network registry.',
+            decision: pageDecision('/glossary'), canonical, agent: true,
+            jsonLd: oneGraph([glossaryView.glossaryJsonLd({ terms: data.terms, version: data.version, url: canonical })]),
+            body: glossaryView.glossaryBody(data),
+        };
+    };
+    router.get('/glossary', wrap(async (req, res) => {
+        res.vary('Accept');
+        let page;
+        try { page = await glossaryPage(); }
+        catch (err) {
+            if (!(err instanceof GlossaryUnavailable)) throw err;
+            res.set('Retry-After', '30');
+            return send(req, res, 503, {
+                title: 'Glossary unavailable', description: err.message,
+                decision: pageDecision('/glossary', { indexable: false }), canonical: seo.canonicalUrl(config.baseUrl, '/glossary'),
+                body: '<h1>Glossary unavailable</h1><p>The network glossary could not be loaded just now. Please try again in a little while.</p>',
+            });
+        }
+        send(req, res, 200, page, { cacheable: true });
+    }));
     router.get('/new', sendList('new'));
 
     // ── offers ──────────────────────────────────────────────
@@ -774,11 +809,11 @@ function createPages(ctx) {
     const publicViews = {
         home: homeData, list: listPage, offer: offerBySlug, product: productPage,
         store: storePage, sellers: sellersIndexPage, seller: sellerPage,
-        categories: categoriesIndexPage, category: categoryPage, updates: updatesPage,
+        categories: categoriesIndexPage, category: categoryPage, updates: updatesPage, glossary: glossaryPage,
     };
 
     // The shared builds the worker keeps warm (server/worker.js): each refreshes on its own TTL.
     return { router, notFound, messagePage, publicViews, warm: [homeData, hotData] };
 }
 
-module.exports = { createPages };
+module.exports = { createPages, GlossaryUnavailable };

@@ -38,7 +38,7 @@ const { createFlags } = require('./domain/flags');
 const { createVotes } = require('./domain/votes');
 const { createListings } = require('./domain/listings');
 const { createImporter } = require('./domain/source-items');
-const { createPages } = require('./http/pages');
+const { createPages, GlossaryUnavailable } = require('./http/pages');
 const { createApi } = require('./http/api');
 const { createDiscoveryRoutes } = require('./http/discovery');
 const { createEvents } = require('./http/events');
@@ -302,8 +302,26 @@ async function createApp(opts = {}) {
         descriptor: require('./agent-descriptor'),
         render: require('./agent-pages').createAgentPages(ctx, pages.publicViews).renderPublicPage,
     });
+    agentLayer.use((err, req, res, next) => {
+        if (!(err instanceof GlossaryUnavailable)) return next(err);
+        // An unavailable registry is different from a missing twin.
+        res.status(503).type('text/markdown').set({
+            'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Retry-After': '30',
+        }).send('# Glossary unavailable\n\nThe network glossary could not be loaded just now. Please try again in a little while.\n');
+    });
     const agentDiscoveryPaths = new Set(['/.well-known/agent.json', '/.well-known/mcp.json', '/.well-known/mcp']);
     app.use((req, res, next) => {
+        if ((req.method === 'GET' || req.method === 'HEAD') && /^\/glossary(?:\.md)?\/?$/.test(req.path)) {
+            res.vary('Accept');
+            res.vary('Cookie');
+            res.vary('Authorization');
+            const url = new URL(req.url, 'http://localhost');
+            // Canonicalize before choosing the representation; keep explicit query-format requests.
+            if (req.path.endsWith('/')) return res.redirect(308, req.path.slice(0, -1) + url.search);
+            // Keep signed-in HTML in the page router, even when Markdown appears lower in Accept.
+            const named = req.path === '/glossary.md' || url.searchParams.get('format') === 'markdown';
+            return named || req.accepts(['html', 'text/markdown']) === 'text/markdown' ? agentLayer(req, res, next) : next();
+        }
         const twin = req.path.endsWith('.md') || req.query.format === 'markdown' || String(req.headers.accept || '').includes('text/markdown');
         if (!agentDiscoveryPaths.has(req.path) && !twin) return next();
         return agentLayer(req, res, next);
