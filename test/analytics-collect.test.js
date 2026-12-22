@@ -57,6 +57,16 @@ async function get(port, path) {
         assert.ok(warns.length >= 1, 'the half-configured env is logged');
 
         process.env.ANALYTICS_VISITOR_KEY = VISITOR_KEY;
+        const noCredsWarns = [];
+        assert.strictEqual(createAnalyticsCollector({
+            config: { ...CONFIG, oauth: { clientId: 'deals', clientSecret: '' } },
+            log: { warn: (m) => noCredsWarns.push(String(m)), log() {}, error() {} },
+        }), null, 'configured without OAuth secret: no collector mounted');
+        assert.ok(noCredsWarns.length >= 1, 'missing service credentials are warned about');
+        assert.strictEqual(createAnalyticsCollector({
+            config: { ...CONFIG, networkInternalUrl: '' },
+            log: silent,
+        }), null, 'configured without Network internal URL: no collector mounted');
         const calls = { tokens: [], ingest: [] };
         const collector = builder({ fetchImpl: fakeFetch(calls) });
         assert.ok(collector, 'configured env: collector built');

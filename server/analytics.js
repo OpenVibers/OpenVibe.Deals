@@ -23,6 +23,10 @@ function createAnalyticsCollector({ config, fetchImpl, log = console, env = proc
                 scope: 'network.analytics.ingest', fetchImpl,
             })
             : null;
+        if (!tokens) {
+            log.warn('[Deals] analytics collector off: no service credentials (OV_OAUTH_CLIENT_SECRET / Network internal URL) for network.analytics.ingest');
+            return null;
+        }
         let site = 'openvibe.deals';
         try { site = new URL(config.baseUrl).hostname || site; } catch { /* keep the canonical Deals host */ }
         return collect({
