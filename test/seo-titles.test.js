@@ -10,6 +10,8 @@ process.env.NO_PROXY = '127.0.0.1,localhost';
 const assert = require('assert');
 const { boot, check, done } = require('./helpers/boot');
 const { renderPage } = require('../server/render/layout');
+const { formula } = require('../server/domain/hotness');
+const { sellerSlug } = require('../server/domain/listings');
 
 const decode = (s) => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 const titleOf = (html) => decode((html.match(/<title>([^<]*)<\/title>/) || [])[1] || '');
@@ -51,11 +53,90 @@ const page = (o) => String(renderPage({ decision, config, viewer: { kind: 'anony
         await check('llms.txt Start here links carry searched notes', async () => {
             const llms = await t.get('/llms.txt');
             assert.strictEqual(llms.status, 200);
-            assert.ok(llms.text.includes('- [Hot deals](https://openvibe.deals/hot.md): all active deals ranked by votes, newer votes counting more'), 'Hot deals note describes the ranking accurately');
-            assert.ok(!llms.text.includes('voting up right now'), 'no claim that Hot shows only deals being voted up');
-            assert.ok(llms.text.includes('- [Ending soon](https://openvibe.deals/ending.md): deals whose price or code is about to expire'), 'Ending soon note');
             assert.ok(llms.text.includes('- [Editors\' picks](https://openvibe.deals/picks.md): deals the editors picked, newest first'), 'Editors picks note makes no today claim');
             assert.ok(!llms.text.includes('editors picked today'), 'no today claim on picks');
+        });
+
+        // Review of 5043239 (1): Hot ranks by the vote score divided by the deal's age, not by when the votes arrived.
+        await check('Hot is described as score against the deal\'s age, never as newer votes counting more', async () => {
+            const llms = await t.get('/llms.txt');
+            assert.ok(llms.text.includes('- [Hot deals](https://openvibe.deals/hot.md): all active deals ranked by vote score divided by the deal\'s age (hot@1), so with the same score a newer deal ranks higher; when the votes arrived does not count'), 'Hot note');
+            const hot = await t.get('/hot');
+            const hotMd = await t.get('/hot.md');
+            for (const [where, body] of [['llms.txt', llms.text], ['/hot', hot.text], ['/hot.md', hotMd.text]]) {
+                assert.ok(!/newer votes? (counting|counts|moves)/i.test(body), `${where} claims newer votes count more`);
+            }
+            assert.ok(hot.text.includes('with the same votes, a newer deal ranks higher'), '/hot intro');
+            assert.ok(hotMd.text.includes('when a vote was cast does not change it'), '/hot.md explains the order');
+            // The words match the formula: the same score ranks a newer deal higher, and no vote time is an input.
+            const t0 = Date.UTC(2026, 11, 1);
+            const older = formula({ upWeight: 3, downWeight: 0, firstSeenAt: t0, t: t0 + 10 * 3600000 });
+            const newer = formula({ upWeight: 3, downWeight: 0, firstSeenAt: t0 + 8 * 3600000, t: t0 + 10 * 3600000 });
+            assert.ok(newer.hot > older.hot, 'same score, newer deal ranks higher');
+        });
+
+        // Review of 5043239 (2): Ending soon lists every active deal with a stated end within seven days, price or not.
+        await check('Ending soon is described by its stated end, and lists a deal with no stated price', async () => {
+            const llms = await t.get('/llms.txt');
+            assert.ok(llms.text.includes('- [Ending soon](https://openvibe.deals/ending.md): active deals whose source states an end in the next seven days, soonest first, with or without a stated price or code'), 'Ending soon note');
+            assert.ok(!llms.text.includes('price or code is about to expire'), 'no claim that only prices or codes are listed');
+            const ends = new Date(t.clock.now() + 2 * 86400000).toISOString();
+            const plain = await t.submit(alice, { url: 'https://shop.example/no-price-sale', title: 'Weekend sale, no price stated', expires_at: ends });
+            const json = await t.offerJson(plain.slug);
+            assert.strictEqual(json.latest_observation && json.latest_observation.price != null ? json.latest_observation.price : null, null, 'fixture states no price');
+            for (const path of ['/ending', '/ending.md']) {
+                const r = await t.get(path);
+                assert.strictEqual(r.status, 200, path);
+                assert.ok(r.text.includes('Weekend sale, no price stated'), `${path} lists the deal with a stated end and no price`);
+            }
+        });
+
+        // Review of 5043239 (3): the title is measured as it is served (whitespace collapsed), so a double space does not
+        // strip the brand from a title that fits in 60 with it. 59 and 60 keep the suffix; 61 cannot fit it.
+        const SUFFIX = ' · OpenVibe.Deals';
+        const spaced = (lead, n) => `${lead}  ${'x'.repeat(n - lead.length - 1)}`;   // n chars once the double space is one
+        const expect = (shown) => (shown.length + SUFFIX.length <= 60 ? `${shown}${SUFFIX}` : shown);
+        const tagsOf = (html) => ({ title: titleOf(html), og: metaOf(html, 'og:title'), x: metaOf(html, 'twitter:title') });
+
+        await check('renderPage: a double space keeps the suffix at 59 and 60, and 61 goes without it', () => {
+            for (const total of [59, 60, 61]) {
+                const raw = spaced('Deals at Corner', total - SUFFIX.length);
+                assert.notStrictEqual(raw.replace(/\s+/g, ' '), raw, 'fixture has a double space');
+                const want = expect(raw.replace(/\s+/g, ' '));
+                assert.strictEqual(want.endsWith(SUFFIX), total <= 60, `${total}: suffix expected ${total <= 60}`);
+                assert.deepStrictEqual(tagsOf(page({ title: raw })), { title: want, og: want, x: want }, `${total} chars`);
+                assert.ok(want.length <= 60, `${total}: served title within 60`);
+            }
+            assert.strictEqual(titleOf(page({ title: '  \t ' })), 'OpenVibe.Deals', 'a blank title is the site name');
+        });
+
+        await check('search: a double space in the query keeps the suffix at 59 and 60 in HTML, OG and X', async () => {
+            for (const total of [59, 60, 61]) {
+                const q = spaced('usb', total - SUFFIX.length - 'Search: '.length);
+                const r = await t.get(`/search?q=${encodeURIComponent(q)}`);
+                assert.strictEqual(r.status, 200);
+                const want = expect(`Search: ${q.replace(/\s+/g, ' ')}`);
+                assert.strictEqual(want.length, total <= 60 ? total : total - SUFFIX.length);
+                assert.deepStrictEqual(tagsOf(r.text), { title: want, og: want, x: want }, `search ${total}`);
+            }
+        });
+
+        await check('seller pages: a double space keeps the suffix at 59 and 60 in HTML, OG, X and the Markdown twin', async () => {
+            for (const total of [59, 60, 61]) {
+                const seller = spaced('Corner', total - SUFFIX.length - 'Deals at '.length);
+                const offer = await t.submit(alice, { url: `https://corner.example/item-${total}`, title: `Corner item ${total}`, price: '5.00', currency: 'USD' });
+                await t.ctx.store.db.prepare('UPDATE deal_offers SET seller = ? WHERE id = ?').run(seller, offer.id);
+                const slug = sellerSlug(seller);
+                const want = expect(`Deals at ${seller.replace(/\s+/g, ' ')}`);
+                const html = await t.get(`/at/${slug}`);
+                assert.strictEqual(html.status, 200, `/at/${slug}`);
+                assert.deepStrictEqual(tagsOf(html.text), { title: want, og: want, x: want }, `seller ${total}`);
+                const md = await t.get(`/at/${slug}.md`);
+                assert.strictEqual(md.status, 200, `/at/${slug}.md`);
+                assert.match(md.headers.get('content-type'), /^text\/markdown/);
+                assert.ok(md.text.includes(`\ntitle: ${JSON.stringify(want)}\n`), `Markdown front matter title ${total}: ${md.text.slice(0, 200)}`);
+                assert.ok(md.text.includes(`\n# ${want}\n`), `Markdown heading ${total}`);
+            }
         });
     } finally {
         await t.close();

@@ -130,9 +130,9 @@ function createPages(ctx) {
     const FEED_TAGS = sharedSeo.feedLinkTags({ rss: '/feed.xml', atom: '/feed.atom', title: 'New deals' });
     /** The list pages: each one's path, heading, intro and rows (newest-first unless said). */
     const LISTS = {
-        hot: { path: '/hot', heading: 'Hot deals', intro: 'Ranked by community votes, newer votes counting more. Every price shows when it was observed.',
+        hot: { path: '/hot', heading: 'Hot deals', intro: 'Ranked by community votes against each deal\'s age: with the same votes, a newer deal ranks higher. Every price shows when it was observed.',
             // UI note #192 (12-08): the formula's name led the intro; it is the fold's, under it, said in words first.
-            explain: 'Each up vote counts 1 and each down vote takes 1 away; that score is divided by (the hours since the deal was first seen + 2) to the power 1.5, so a newer vote moves a deal more. The formula is hot@1, also in the API.',
+            explain: 'Each up vote counts 1 and each down vote takes 1 away; that score is divided by (the hours since the deal was first seen + 2) to the power 1.5, so with the same score a newer deal ranks higher; when a vote was cast does not change it. The formula is hot@1, also in the API.',
             count: async () => await listings.countActive(), rows: async (n, off) => await listings.hot(n, off), empty: 'No deals have been posted yet. Submit the first one.' },
         new: { path: '/new', heading: 'New deals', intro: 'The newest deals first. Every price shows when it was observed.',
             count: async () => await listings.countActive(), rows: async (n, off) => await listings.newest(n, off), empty: 'No deals have been posted yet. Submit the first one.' },

@@ -190,7 +190,7 @@ function createDiscoveryRoutes({ config, store, publication, listings }) {
             sections: [
                 { title: 'Start here', links: [
                     { title: 'Front page', url: abs('/'), note: 'editors\' picks, newest, ending soon, under $20, categories, shops and crowdfunding' },
-                    { title: 'Hot deals', url: abs('/hot'), note: 'all active deals ranked by votes, newer votes counting more' }, { title: 'New deals', url: abs('/new') }, { title: 'Ending soon', url: abs('/ending'), note: 'deals whose price or code is about to expire' },
+                    { title: 'Hot deals', url: abs('/hot'), note: 'all active deals ranked by vote score divided by the deal\'s age (hot@1), so with the same score a newer deal ranks higher; when the votes arrived does not count' }, { title: 'New deals', url: abs('/new') }, { title: 'Ending soon', url: abs('/ending'), note: 'active deals whose source states an end in the next seven days, soonest first, with or without a stated price or code' },
                     { title: 'Editors\' picks', url: abs('/picks'), note: 'deals the editors picked, newest first' }, { title: 'Categories', url: abs('/c') }, { title: 'Shops', url: abs('/at') },
                     { title: 'Glossary', url: abs('/glossary'), note: 'the public definitions and approved OpenVibe links' },
                     { title: 'Crowdfunding', url: abs('/crowdfunding'), note: 'one search across Kickstarter, Indiegogo, GoFundMe, Open Collective and more, and open-source campaigns with what they raised (/crowdfunding.json)', html: true },
