@@ -12,6 +12,7 @@ function createAgentPages(ctx, publicViews) {
     async function renderPublicPage(path, { query } = {}) {
         if (path === '/') return twin(await views.home(), path);
         if (path === '/updates') return twin(views.updates(), path);
+        if (path === '/glossary') return twin(await views.glossary(), path);
         const list = { '/hot': 'hot', '/new': 'new', '/ending': 'ending', '/picks': 'picks' }[path];
         if (list) return twin(await views.list(list, pageOf(query)), path);
         if (path === '/at') return twin(await views.sellers(), path);

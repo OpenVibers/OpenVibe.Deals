@@ -120,6 +120,7 @@ function createDiscoveryRoutes({ config, store, publication, listings }) {
             { path: '/ending', empty: (await listings.countEnding(now, now + 7 * 86400000)) === 0 },
             { path: '/picks', empty: (await listings.countPicks()) === 0 },
             { path: '/crowdfunding', empty: false },
+            { path: '/glossary', empty: false },
         ];
         const categories = await listings.categories();
         const sellers = await listings.sellers();
@@ -191,6 +192,7 @@ function createDiscoveryRoutes({ config, store, publication, listings }) {
                     { title: 'Front page', url: abs('/'), note: 'editors\' picks, newest, ending soon, under $20, categories, shops and crowdfunding' },
                     { title: 'Hot deals', url: abs('/hot') }, { title: 'New deals', url: abs('/new') }, { title: 'Ending soon', url: abs('/ending') },
                     { title: 'Editors\' picks', url: abs('/picks') }, { title: 'Categories', url: abs('/c') }, { title: 'Shops', url: abs('/at') },
+                    { title: 'Glossary', url: abs('/glossary'), note: 'the public definitions and approved OpenVibe links' },
                     { title: 'Crowdfunding', url: abs('/crowdfunding'), note: 'one search across Kickstarter, Indiegogo, GoFundMe, Open Collective and more, and open-source campaigns with what they raised (/crowdfunding.json)', html: true },
                 ] },
                 { title: 'API', links: [{ title: 'OpenAPI document', url: abs('/openapi.json'), note: 'every public /api/v1 route' }] },
@@ -225,7 +227,10 @@ function createDiscoveryRoutes({ config, store, publication, listings }) {
             summary: SITE_SUMMARY,
             base: config.baseUrl,
             maxBytes: 512 * 1024 - Buffer.byteLength(block),
-            sections: [{ title: 'Deals', pages }],
+            sections: [
+                { title: 'Glossary', pages: [{ title: 'OpenVibe glossary', url: abs('/glossary'), text: 'Public definitions and approved OpenVibe links. Read the glossary for the current registry.' }] },
+                { title: 'Deals', pages },
+            ],
         });
         const first = full.indexOf('\n## ');
         res.type('text/plain').set('Cache-Control', cache.htmlHeaders({ maxAge: 3600 }))

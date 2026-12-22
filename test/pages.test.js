@@ -267,7 +267,7 @@ const { boot, check, done, robotsOf, jsonLd, HOUR } = require('./helpers/boot');
         assert.ok(!offers.text.includes(deal.slug), 'expired');
     });
 
-    await check('llms-full.txt lists only indexable deals as short summaries, within maxBytes', async () => {
+    await check('llms-full.txt lists the glossary and only indexable deal summaries, within maxBytes', async () => {
         const full = await t.get('/llms-full.txt');
         assert.strictEqual(full.status, 200);
         assert.match(full.headers.get('content-type'), /text\/plain/);
@@ -275,10 +275,15 @@ const { boot, check, done, robotsOf, jsonLd, HOUR } = require('./helpers/boot');
         assert.match(full.headers.get('cache-control'), /max-age=3600/);
         assert.match(full.text, /^# OpenVibe\.Deals/);
         const urls = [...full.text.matchAll(/^URL: (\S+)$/gm)].map((m) => m[1]);
-        assert.ok(urls.length >= 1, 'lists an indexable deal');
-        // The same gate as the sitemap: every listed URL is one the sitemap also lists as indexable.
+        const glossary = 'https://openvibe.deals/glossary';
+        assert.equal(urls.filter((u) => u === glossary).length, 1, 'lists the glossary once');
+        assert.match((await t.get('/sitemap-pages.xml')).text, /<loc>https:\/\/openvibe\.deals\/glossary<\/loc>/);
+        const dealUrls = urls.filter((u) => u !== glossary);
+        assert.ok(dealUrls.length >= 1, 'lists an indexable deal');
+        // Non-glossary URLs still have to pass the indexable-deal sitemap gate.
         const locs = new Set([...(await t.get('/sitemap-0.xml')).text.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]));
-        for (const u of urls) assert.ok(locs.has(u), `only indexable deals: ${u}`);
+        assert.ok(!locs.has(glossary), 'glossary is a page, not a deal');
+        for (const u of dealUrls) assert.ok(locs.has(u), `only indexable deals: ${u}`);
         assert.ok(!urls.some((u) => u.endsWith(`/d/${timed.slug}`)), 'an expired deal stays out');
         assert.ok(!urls.some((u) => u.endsWith(`/d/${deal.slug}`)), 'an expired deal stays out');
     });
