@@ -46,7 +46,7 @@ const settingsLib = require('./settings');
 const { verifyServiceToken } = require('openvibe-sdk/auth');
 const accountDataLib = require('./domain/account-data');
 const { createNetworkSender } = require('openvibe-sdk/account-data');
-const { createAnalyticsCollector } = require('./analytics');
+const { forService: analyticsForService } = require('openvibe-sdk/analytics');
 const { createDealsReadiness } = require('./observability');
 const { createActorLimits } = require('./http/actor-limits');
 const { createWorker } = require('./worker');
@@ -58,7 +58,7 @@ const VERSION = require('../package.json').version;
 const { createHttpTelemetry } = require('openvibe-sdk/service');
 const { createPgTelemetrySink } = require('openvibe-sdk/telemetry');
 
-/** opts: config, now (clock), fetchImpl, auth, log, limitsNow (the per-actor limiter's clock, tests) */
+/** opts: config, env (what config was loaded from), now (clock), fetchImpl, auth, log, limitsNow (the per-actor limiter's clock, tests) */
 async function createApp(opts = {}) {
     const config = opts.config || configLib.load();
     const log = opts.log || console;
@@ -166,8 +166,14 @@ async function createApp(opts = {}) {
     // none. server/index.js flushes it every minute and on stop, and keeps the table to 14 days.
     ctx.telemetry = createHttpTelemetry({ service: 'deals', sink: opts.telemetrySink || createPgTelemetrySink({ db: store.db, log }), skipPrefixes: ['/shared'], intervalMs: 60_000 });
     app.use(ctx.telemetry.middleware());
-    // Request analytics (plan-analytics-1219 P1): env-gated; unset or half-configured mounts nothing.
-    ctx.analytics = createAnalyticsCollector({ config, fetchImpl, log });
+    // Request analytics (plan-analytics-1219 P1, openvibe-sdk analytics.forService): null and nothing mounted without
+    // ANALYTICS_INGEST_URL, in a restore drill (they run with DEALS_WORKER=off), or, with one log line, without the
+    // credentials or the 32-byte ANALYTICS_VISITOR_KEY. `mounts` are the prefixes routers are mounted at below.
+    ctx.analytics = analyticsForService({
+        service: 'Deals', baseUrl: config.baseUrl, networkUrl: config.networkInternalUrl,
+        clientId: config.oauth.clientId, clientSecret: config.oauth.clientSecret,
+        mounts: ['/auth', '/api/v1'], drill: !config.worker.enabled, env: opts.env || process.env, log,
+    });
     if (ctx.analytics) app.use(ctx.analytics);
     app.locals.ctx = ctx;
     // Per-actor limits (http/actor-limits.js) for the API and the page forms, counted once each router
