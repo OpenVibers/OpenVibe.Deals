@@ -40,6 +40,8 @@ const { createListings } = require('./domain/listings');
 const { createImporter } = require('./domain/source-items');
 const { createPages, GlossaryUnavailable } = require('./http/pages');
 const { createApi } = require('./http/api');
+const { createDealFill } = require('./domain/deal-fill');
+const { createFind } = require('./clients/find');
 const { createDiscoveryRoutes } = require('./http/discovery');
 const { createEvents } = require('./http/events');
 const settingsLib = require('./settings');
@@ -132,7 +134,8 @@ async function createApp(opts = {}) {
         }
     }
 
-    const ctx = { config, store, settings, outbox, people, community, sources, reads, catalog, publication, indexing, hotness, watches, sharing, limits, access, offers, flags, votes, listings, importer, campaigns, auth, viewers, worker, indexnow, accountData, accountSend };
+    const dealFill = createDealFill({ config, catalog, publication, find: opts.find !== undefined ? opts.find : createFind(config, { log }), timeoutMs: config.find.timeoutMs });
+    const ctx = { dealFill, config, store, settings, outbox, people, community, sources, reads, catalog, publication, indexing, hotness, watches, sharing, limits, access, offers, flags, votes, listings, importer, campaigns, auth, viewers, worker, indexnow, accountData, accountSend };
 
     const app = express();
     // GET /openapi.json (SEO-3): this service's public API as OpenAPI 3.1, generated from the contracts

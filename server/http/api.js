@@ -9,6 +9,7 @@
  *   GET    /offers/:id                             public (id or slug; a merged id answers with its canonical offer)
  *   GET    /offers/:id/hotness                     public: the latest snapshot, its inputs and a recomputation
  *   POST   /offers                                 deals.offer.submit     (X-OV-Origin: ai → text held for review)
+ *   POST   /offers/fill                            deals.offer.submit     { url?, image_url?, q? } → filled fields (DEALS_FIND=on only)
  *   PATCH  /offers/:id                             deals.offer.update     title, description, category, expires_at, product
  *   POST   /offers/:id/observations                deals.offer.update     { price, currency, shipping, shipping_note, condition, availability, observed_at? (services) }
  *   POST   /offers/:id/expire                      deals.offer.expire
@@ -120,6 +121,14 @@ function createApi(ctx) {
             snapshot: snap ? { ...snap, computed_at: iso(snap.computed_at), first_seen_at: iso(snap.first_seen_at) } : null,
             recomputed: snap ? hotness.recompute(snap) : null,
         };
+    }));
+
+    // Fill in a deal from a link or a photo (OpenVibe Find): { url?, image_url?, q? } → the fields, each with its status
+    // and pages, the product it matches and a shoe's OpenVibe.Shoes page. Nothing is posted. Behind DEALS_FIND, off.
+    router.post('/offers/fill', (req, res, next) => (ctx.dealFill.enabled() ? next() : next('route')), guard('deals.offer.submit'), B('deals.offer.fill'), jsonBody, run(async (req) => {
+        needSubject(req);
+        const b = req.body || {};
+        return await ctx.dealFill.fill(req.viewer.subject, { url: b.url, image_url: b.image_url, q: b.q });
     }));
 
     router.post('/offers', guard('deals.offer.submit'), B('deals.offer.submit'), jsonBody, run(async (req) => {

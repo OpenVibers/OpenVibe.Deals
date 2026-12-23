@@ -63,6 +63,8 @@ const BUDGETS = {
     // control is never refused here; the difference is room for refused retries.
     // Submitting a deal (20 a day per person decide): 30 a minute, 120 an hour.
     'deals.offer.submit': { minute: 30, hour: 120 },
+    // Filling a deal in from a link or a photo: each one is a paid OpenVibe Find call (two profiles), so it is tight.
+    'deals.offer.fill': { minute: 6, hour: 60 },
     // Editing or expiring a deal: a submitter or moderator saves a form now and then.
     'deals.offer.update': { minute: 30, hour: 300 },
     // A price observation (30 an hour per person decide): 40 a minute, 200 an hour.

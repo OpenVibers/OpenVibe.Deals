@@ -162,6 +162,17 @@ function load(env = process.env) {
         // the engines. Unset (or empty) → off: nothing is mounted and nothing is sent.
         indexnowKey: String(env.INDEXNOW_KEY || '').trim(),
 
+        // Fill in a deal from a link or a photo with OpenVibe Find (plan-find-1221 step 6). Off unless DEALS_FIND=on, and
+        // then only with Deals' Exchange key (DEALS_FIND_KEY) and the origin that serves POST /v1/find (DEALS_FIND_URL).
+        find: {
+            enabled: env.DEALS_FIND === 'on',
+            key: env.DEALS_FIND_KEY || '',
+            url: trim(env.DEALS_FIND_URL || ''),
+            timeoutMs: Math.max(1000, int(env.DEALS_FIND_TIMEOUT_MS, 30000)),
+        },
+        // OpenVibe.Shoes, which a filled-in shoe links to.
+        shoesUrl: trim(env.OV_SHOES_URL || 'https://open.shoes'),
+
         // Browser origins that may call /api/v1 with a Bearer Network JWT (no cookies cross origins).
         apiCorsOrigins: list(env.API_CORS_ORIGINS || 'https://openvibe.network,https://openvibe.live,https://openvibe.community,https://openvibe.coupons'),
     };

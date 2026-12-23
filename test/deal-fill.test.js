@@ -1,0 +1,174 @@
+'use strict';
+// Paste a link or a photo to fill in a deal (plan-find-1221 step 6, the owner 12-23). OpenVibe Find reads it with the
+// `deal` and `product` profiles; the person sees every filled field with its pages and changes it before posting; the
+// product is matched to one Deals has (read only); a shoe links OpenVibe.Shoes. Off by default; one person's double
+// click is one call, two people never share one; a Find that fails or is late is an error, never "nothing found".
+// The stand-in answers in the shape of openvibe-sdk/find's createFindFake (OpenVibe.SDK #406): use that once it is pinned.
+const assert = require('assert');
+const { boot, check, done } = require('./helpers/boot');
+
+const SOURCES = [
+    { n: 1, url: 'https://www.timberland.co.jp/sonic', title: 'Timberland Japan' },
+    { n: 2, url: 'https://news.example/sonic-timberland', title: 'Sonic x Timberland boot' },
+    { n: 3, url: 'https://www.soleretriever.com/sonic', title: 'Sole Retriever' },
+];
+const DEAL = {
+    things: [{ name: 'Sonic x Timberland 6-Inch Boot', kind: 'shoe', confidence: 'high', matches: [], facts: [
+        { field: 'product', value: 'Sonic the Hedgehog 35th Anniversary x Timberland 6-Inch Boot', status: 'confirmed', sources: [1, 2] },
+        { field: 'price', value: { amount: 39600, currency: 'JPY' }, status: 'confirmed', sources: [1, 2], others: [{ value: { amount: 42000, currency: 'JPY' }, status: 'reported', sources: [3] }] },
+        { field: 'store', value: 'Timberland Japan', status: 'reported', sources: [1] },
+        { field: 'ends', value: '2026-12-23T09:59:00+09:00', status: 'confirmed', sources: [1] },
+    ] }],
+    sources: SOURCES, gaps: [],
+};
+const PRODUCT = {
+    things: [{ name: 'Timberland 6-Inch Boot Sonic', kind: 'product', confidence: 'high', matches: [], facts: [
+        { field: 'model', value: '6-Inch Boot', status: 'confirmed', sources: [1] },
+        { field: 'code', value: '0195438123456', status: 'confirmed', sources: [1] },
+    ] }],
+    sources: SOURCES, gaps: [],
+};
+const NOTHING = { things: [], sources: [], gaps: ['Nothing in the photo could be named.'] };
+
+/** A stand-in for exchange.find: records each call, and answers from `plan` (sync, or a promise to hold it). */
+function makeFind() {
+    const f = async (input, opts) => { f.calls.push({ input, signal: opts && opts.signal }); return await f.plan(input); };
+    f.calls = [];
+    f.plan = (input) => {
+        if (input.image && !input.url) return { ...NOTHING, receipt: { cost_usd: 0, fake: true } };
+        return { ...JSON.parse(JSON.stringify(input.profile === 'deal' ? DEAL : PRODUCT)), receipt: { cost_usd: 0, fake: true } };
+    };
+    return f;
+}
+/** A submit form field's value (the last on the page: the fill box above it keeps what was pasted). */
+const field = (page, name) => ([...page.matchAll(new RegExp(`name="${name}"[^>]*value="([^"]*)"`, 'g'))].pop() || [])[1];
+
+(async () => {
+    const find = makeFind();
+    const off = await boot({ find });
+    try {
+        await check('off by default: no fill box, and the two routes answer 404 without calling Find', async () => {
+            const alice = off.network.addUser('alice');
+            const page = await off.get('/submit', { as: alice });
+            assert.ok(!page.text.includes('/submit/fill'), 'no fill box');
+            assert.ok(page.text.includes('Deals never fills in a price'), 'the old words');
+            assert.strictEqual((await off.get('/submit/fill', { as: alice, form: { url: 'https://www.timberland.co.jp/sonic' } })).status, 404);
+            assert.strictEqual((await off.get('/api/v1/offers/fill', { as: alice, json: { url: 'https://www.timberland.co.jp/sonic' } })).status, 404);
+            assert.strictEqual(find.calls.length, 0);
+        });
+    } finally { await off.close(); }
+
+    // Fills are capped at 6 a minute per person: each check starts a new minute.
+    let limitsAt = Date.now();
+    const t = await boot({ find, env: { DEALS_FIND: 'on', DEALS_FIND_TIMEOUT_MS: '1000' }, limitsNow: () => limitsAt });
+    const step = (name, fn) => check(name, async () => { limitsAt += 61_000; await fn(); });
+    const [alice, bob] = ['alice', 'bob'].map((n) => t.network.addUser(n));
+    try {
+        const boot6 = (await t.ctx.catalog.resolve({ name: 'Timberland 6-Inch Boot', gtin: '0195438123456' }, { actor: alice.subject })).product;
+        const aliases = async () => (await t.ctx.catalog.aliases(boot6.id)).length;
+        const before = await aliases();
+
+        await step('a link fills the form, each field with its pages and what other pages say', async () => {
+            find.calls.length = 0;
+            const r = await t.get('/submit/fill', { as: alice, form: { url: 'https://www.timberland.co.jp/sonic?utm_source=ig' } });
+            assert.strictEqual(r.status, 200, r.text.slice(0, 300));
+            assert.deepStrictEqual(find.calls.map((c) => c.input.profile).sort(), ['deal', 'product']);
+            assert.ok(find.calls.every((c) => c.input.url === 'https://www.timberland.co.jp/sonic' && c.input.private === true), 'the link without tracking, private');
+            assert.strictEqual(field(r.text, 'url'), 'https://www.timberland.co.jp/sonic');
+            assert.strictEqual(field(r.text, 'price'), '39600');
+            assert.strictEqual(field(r.text, 'currency'), 'JPY');
+            assert.strictEqual(field(r.text, 'expires_at'), '2026-12-23T00:59', 'the stated end, in UTC');
+            assert.strictEqual(field(r.text, 'product_gtin'), '0195438123456');
+            assert.ok(/id="src-price">Filled in\. Confirmed by <a href="https:\/\/www\.timberland\.co\.jp\/sonic"[^>]*>Timberland Japan<\/a>, <a [^>]*>Sonic x Timberland boot<\/a>\. Other pages say JPY 42000 \(<a href="https:\/\/www\.soleretriever\.com\/sonic"/.test(r.text), 'the price says its pages and the other value');
+            assert.ok(/id="src-store_name">Filled in\. Said by <a/.test(r.text), 'a reported field says so');
+            assert.ok(r.text.includes('aria-describedby="src-price"'));
+            assert.ok(r.text.includes('Check each one against the store'));
+            assert.ok(r.text.includes('href="https://open.shoes/shoes?q=Sonic%20x%20Timberland%206-Inch%20Boot"') && r.text.includes('its page on OpenVibe.Shoes'), 'a shoe links OpenVibe.Shoes');
+            assert.ok(r.text.includes(`name="product_slug" value="${boot6.slug}" checked`) && r.text.includes(`href="/p/${boot6.slug}"`), 'the product we already have');
+            assert.strictEqual(await aliases(), before, 'matching added no alias');
+            assert.ok(/private/.test(r.headers.get('cache-control')), 'never cached');
+            assert.strictEqual((await t.ctx.store.db.prepare('SELECT COUNT(*) AS n FROM deal_offers').get()).n, 0, 'nothing posted');
+        });
+
+        await step('the person changes a field and posts: their words, linked to the matched product', async () => {
+            const short = await t.get('/submit', { as: alice, form: { url: 'https://www.timberland.co.jp/sonic', title: 'no', product_slug: boot6.slug } });
+            assert.strictEqual(short.status, 422);
+            assert.ok(short.text.includes(`name="product_slug" value="${boot6.slug}" checked`), 'an error keeps the matched product');
+            const offer = await t.submit(alice, { url: 'https://www.timberland.co.jp/sonic', title: 'Sonic boot, my words', price: '39600', currency: 'JPY', product_slug: boot6.slug });
+            assert.strictEqual(offer.title, 'Sonic boot, my words');
+            assert.strictEqual(offer.product_id, boot6.id);
+        });
+
+        await step('the API answers the same fields as data', async () => {
+            const r = await t.get('/api/v1/offers/fill', { as: bob, json: { url: 'https://shop.example/boot' } });
+            assert.strictEqual(r.status, 200, r.text);
+            const b = r.json();
+            assert.strictEqual(b.fields.price.value, '39600');
+            assert.strictEqual(b.fields.price.status, 'confirmed');
+            assert.deepStrictEqual(b.fields.price.others, [{ value: 'JPY 42000', sources: [{ url: 'https://www.soleretriever.com/sonic', title: 'Sole Retriever' }] }]);
+            assert.strictEqual(b.product.slug, boot6.slug);
+            assert.strictEqual(b.recognised, true);
+        });
+
+        await step('a photo of nothing fills nothing and says why; a failed Find is an error, not "nothing"', async () => {
+            const none = await t.get('/submit/fill', { as: alice, form: { image_url: 'https://img.example/table.jpg' } });
+            assert.strictEqual(none.status, 200);
+            assert.ok(none.text.includes('Nothing was filled in.') && none.text.includes('Nothing in the photo could be named.'));
+            const plan = find.plan;
+            find.plan = async () => { throw Object.assign(new Error('upstream 503'), { status: 503 }); };
+            try {
+                const bad = await t.get('/submit/fill', { as: alice, form: { url: 'https://shop.example/boot' } });
+                assert.strictEqual(bad.status, 502);
+                assert.ok(bad.text.includes('That could not be read just now') && !bad.text.includes('Nothing was filled in.'));
+                assert.strictEqual(field(bad.text, 'url'), 'https://shop.example/boot', 'the link stays in the box');
+                find.plan = async () => ({ hello: 'not an answer' });
+                assert.strictEqual((await t.get('/api/v1/offers/fill', { as: alice, json: { url: 'https://shop.example/boot' } })).status, 502, 'an unreadable answer is an error');
+            } finally { find.plan = plan; }
+        });
+
+        await step('a double click is one call; two people at once never share one', async () => {
+            const plan = find.plan;
+            let release;
+            const gate = new Promise((r) => { release = r; });
+            find.plan = async (input) => { await gate; return plan(input); };
+            find.calls.length = 0;
+            try {
+                const form = { url: 'https://www.timberland.co.jp/sonic' };
+                const runs = [t.get('/submit/fill', { as: alice, form }), t.get('/submit/fill', { as: alice, form }), t.get('/submit/fill', { as: bob, form })];
+                for (let i = 0; i < 50 && find.calls.length < 4; i++) await new Promise((r) => setTimeout(r, 10));
+                release();
+                const out = await Promise.all(runs);
+                assert.ok(out.every((r) => r.status === 200 && field(r.text, 'price') === '39600'));
+                assert.strictEqual(find.calls.length, 4, 'alice once (two profiles), bob once');
+            } finally { find.plan = plan; }
+        });
+
+        await step('a late Find ends at the timeout and its answer is dropped', async () => {
+            const plan = find.plan;
+            let late;
+            find.plan = (input) => new Promise((r) => { late = () => r(plan(input)); });
+            find.calls.length = 0;
+            try {
+                const started = Date.now();
+                const r = await t.get('/submit/fill', { as: alice, form: { url: 'https://shop.example/slow' } });
+                assert.ok(Date.now() - started < 5000, 'answered at the 1 s timeout, not when Find did');
+                assert.strictEqual(r.status, 502);
+                assert.ok(r.text.includes('Reading that took too long'));
+                assert.ok(find.calls.every((c) => c.signal && c.signal.aborted), 'the call was told to stop');
+                late();
+                const again = await t.get('/submit/fill', { as: alice, form: { url: 'https://shop.example/slow' } });
+                assert.strictEqual(again.status, 502, 'the late answer filled nothing; a retry is a new call');
+                late();
+            } finally { find.plan = plan; }
+        });
+
+        await step('signed out or no link: asked to sign in, or told what to paste', async () => {
+            const anon = await t.get('/submit/fill', { form: { url: 'https://shop.example/boot', csrf: 'x' } });
+            assert.strictEqual(anon.status, 303);
+            const empty = await t.get('/submit/fill', { as: alice, form: { url: 'javascript:alert(1)' } });
+            assert.strictEqual(empty.status, 422);
+            assert.ok(empty.text.includes('Paste a link that starts with https://'));
+        });
+    } finally { await t.close(); }
+    done();
+})();
