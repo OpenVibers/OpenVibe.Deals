@@ -27,24 +27,43 @@ const SEARCH_RESULTS_MAX = 100; // rows per query, whatever the caller asks
  * on Markets. Order by how well the TITLE matches: the exact title, then the words as a phrase (desk lamp, then desk
  * lamps), then each word as a whole title word, then as the start of one (lamp → lamps). A description-only match
  * comes last, newest first, as before.
- * The title is folded like tokens() folds the query: lower case, every run of other characters one space.
- * → { sql, params } for an ORDER BY term, highest first.
+ *
+ * The title is folded like tokens() splits the query: lower case (as the match itself lowers it), every run of other
+ * characters one space. Not by [:alnum:]: deal_offers.title is COLLATE "C", where that class is ASCII only, so "Büro"
+ * folded to "b ro" and "デスクランプ" to nothing, and every title match outside ASCII ranked as description-only. So a
+ * letter or digit is named by code point (ASCII ones, the Latin-1 letters, U+0100–U+1FFF, the CJK, kana, hangul and
+ * fullwidth letters); the punctuation, symbol and space blocks between them separate words. No collation is assumed:
+ * the database's own locale and encoding are not this file's to know. (NFKC is not applied, as the match does not.)
  */
-function searchRank(words) {
-    const title = "(' ' || regexp_replace(lower(o.title), '[^[:alnum:]]+', ' ', 'g') || ' ')";
+const TITLE_SEPARATORS = '[^0-9a-z\\u00aa\\u00b5\\u00ba\\u00c0-\\u00d6\\u00d8-\\u00f6\\u00f8-\\u1fff\\u2c00-\\u2dff\\u2e80-\\u2fff'
+    + '\\u3005-\\u3007\\u3021-\\u3029\\u3031-\\u3035\\u3038-\\u303c\\u3041-\\ufdff\\ufe70-\\ufefe\\uff10-\\uff19\\uff21-\\uff3a\\uff41-\\uff5a'
+    + '\\uff66-\\uffef\\U00020000-\\U0003ffff]+';
+
+/**
+ * The folded title, ' word word ', computed ONCE per row: the rank's 3 + 2-per-word terms each folded it again (13
+ * regexp_replace a row for five words; 100,000 matching offers took 34 s instead of 0.7 s on PGlite). A title that
+ * holds none of the words (@w…, the match's own patterns) cannot rank, so it is not folded at all.
+ */
+function foldedTitle(words) {
+    const holds = words.map((_, i) => `lower(o.title) LIKE @w${i} ESCAPE '\\'`).join(' OR ');
+    return `CASE WHEN ${holds} THEN ' ' || regexp_replace(lower(o.title), '${TITLE_SEPARATORS}', ' ', 'g') || ' ' ELSE '' END`;
+}
+
+/** → { sql, params } for the rank of the folded title `t` (foldedTitle), highest first. */
+function searchRank(words, t) {
     const like = (v) => v.replace(/[%_\\]/g, (c) => `\\${c}`);
     const phrase = words.join(' ');
     const params = { rk_exact: phrase, rk_phrase: `% ${like(phrase)} %`, rk_start: `% ${like(phrase)}%` };
-    const terms = [`CASE WHEN trim(${title}) = @rk_exact THEN 1000 ELSE 0 END`, `CASE WHEN ${title} LIKE @rk_phrase ESCAPE '\\' THEN 100 ELSE 0 END`,
+    const terms = [`CASE WHEN trim(${t}) = @rk_exact THEN 1000 ELSE 0 END`, `CASE WHEN ${t} LIKE @rk_phrase ESCAPE '\\' THEN 100 ELSE 0 END`,
         // The phrase with its last word longer ("desk lamps") is still the phrase.
-        `CASE WHEN ${title} LIKE @rk_start ESCAPE '\\' THEN 50 ELSE 0 END`];
+        `CASE WHEN ${t} LIKE @rk_start ESCAPE '\\' THEN 50 ELSE 0 END`];
     words.forEach((w, i) => {
         params[`rk_w${i}`] = `% ${like(w)} %`;
-        terms.push(`CASE WHEN ${title} LIKE @rk_w${i} ESCAPE '\\' THEN 10 ELSE 0 END`);
+        terms.push(`CASE WHEN ${t} LIKE @rk_w${i} ESCAPE '\\' THEN 10 ELSE 0 END`);
         // A short word is too often the start of another (an "ear" in "earth"); from three letters it counts.
         if (w.length > 2) {
             params[`rk_p${i}`] = `% ${like(w)}%`;
-            terms.push(`CASE WHEN ${title} LIKE @rk_p${i} ESCAPE '\\' THEN 1 ELSE 0 END`);
+            terms.push(`CASE WHEN ${t} LIKE @rk_p${i} ESCAPE '\\' THEN 1 ELSE 0 END`);
         }
     });
     return { sql: `(${terms.join(' + ')})`, params };
@@ -112,8 +131,10 @@ function createListings({ store }) {
         const status = includeExpired ? "o.status <> 'disabled'" : "o.status = 'active'";
         const base = `FROM deal_offers o WHERE o.merged_into IS NULL AND ${status} AND ${where.replace(/LIKE (@w\d+)/g, "LIKE $1 ESCAPE '\\'")}`;
         const total = (await db.prepare(`SELECT COUNT(*) AS n ${base}`).get(params)).n;
-        const rank = searchRank(words);
-        const rows = await db.prepare(`SELECT o.* ${base} ORDER BY ${rank.sql} DESC, o.created_at DESC, o.seq DESC LIMIT @limit OFFSET @offset`)
+        // OFFSET 0 keeps the folding subquery whole: inlined, the planner would copy the fold into every rank term again.
+        const rank = searchRank(words, 'f.t');
+        const rows = await db.prepare(`SELECT o.* FROM deal_offers o JOIN (SELECT f.seq, ${rank.sql} AS rk FROM (SELECT o.seq, ${foldedTitle(words)} AS t ${base} OFFSET 0) f) r ON r.seq = o.seq
+                                        ORDER BY r.rk DESC, o.created_at DESC, o.seq DESC LIMIT @limit OFFSET @offset`)
             .all({ ...params, ...rank.params, limit: take, offset: skip });
         return { total, rows, words };
     }

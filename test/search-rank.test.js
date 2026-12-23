@@ -77,5 +77,46 @@ const HOUR = 3600 * 1000;
         assert.deepStrictEqual(odd.offers.map((o) => o.title), body.offers.map((o) => o.title));
     });
 
+    // deal_offers.title is COLLATE "C": there [:alnum:] is ASCII only, so a title fold by it split "Büro" into "b ro" and
+    // "デスクランプ" into nothing, and every title match outside ASCII ranked as a description-only offer, newer first.
+    await add('Büro Regal, Eiche', 'Fünf Böden.');
+    await add('Support d\'écran réglable', 'Acier.');
+    await add('デスクランプ 白', 'LED.');
+    await add('Kaffeemaschine', 'Passt in jedes Büro, unter jedes écran, neben die デスクランプ.');
+
+    await check('a title match outside ASCII still leads a newer description-only offer', async () => {
+        for (const [q, title] of [['büro', 'Büro Regal, Eiche'], ['écran', 'Support d\'écran réglable'], ['デスクランプ', 'デスクランプ 白']]) {
+            const body = (await t.get('/api/v1/search?q=' + encodeURIComponent(q))).json();
+            assert.deepStrictEqual(body.offers.map((o) => o.title), [title, 'Kaffeemaschine'], q);
+        }
+    });
+
+    // The rank used to fold the title in each of its terms (3 + 2 per word, 13 for five words), so a five-word search
+    // over many matching offers ran ~13 regexp_replace per row: on PGlite, 100,000 such offers took 34 s instead of
+    // 0.7 s. The plan must fold each title at most once.
+    await check('the search folds each title once, however many words', async () => {
+        const db = t.ctx.store.db;
+        const prepare = db.prepare.bind(db);
+        const seen = [];
+        db.prepare = (sql) => {
+            const st = prepare(sql);
+            return { all: async (p) => { seen.push({ sql, p }); return await st.all(p); }, get: async (p) => await st.get(p) };
+        };
+        try {
+            await t.get('/api/v1/search?q=' + encodeURIComponent('desk lamp led usb port'));
+        } finally { db.prepare = prepare; }
+        const run = seen.find((s) => /@rk_exact/.test(s.sql));
+        assert.ok(run, 'the search ran its rows query');
+        // Count where the work is done: the scans of deal_offers compute every expression the plan needs from a row
+        // (EXPLAIN's text repeats a child's expression in each node above it, so the text alone cannot tell).
+        const [row] = await prepare(`EXPLAIN (VERBOSE, FORMAT JSON) ${run.sql}`).all(run.p);
+        const raw = Object.values(row)[0];
+        const scans = [];
+        const walk = (node) => { if (node['Relation Name']) scans.push(node); (node.Plans || []).forEach(walk); };
+        walk((typeof raw === 'string' ? JSON.parse(raw) : raw)[0].Plan);
+        const folds = scans.map((n) => (JSON.stringify([n.Output, n.Filter]).match(/regexp_replace/g) || []).length).reduce((x, y) => x + y, 0);
+        assert.strictEqual(folds, 1, `regexp_replace is computed ${folds} times per row`);
+    });
+
     await done(t);
 })().catch((err) => { console.error(err); process.exit(1); });
