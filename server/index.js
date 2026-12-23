@@ -13,14 +13,15 @@ const { startSubscriptions } = require('openvibe-sdk/account-data');
 /**
  * The process stop (openvibe-sdk/service, docs/service.md's 5 s family): the worker stops taking new
  * work, the HTTP drain runs (defaults 4000/5000), then the outbox settles and the store closes; past
- * the deadline the process exits 0, as the hand-rolled 5 s timer did. Exported so a test can inject
+ * the deadline the process exits 0, as the hand-rolled 5 s timer did. Request analytics sends what it
+ * holds last (at most 1 s, openvibe-sdk analytics.forService). Exported so a test can inject
  * `exit` and `signals: false`.
  */
 function createLifecycle({ server, ctx, exit, signals, extra = [] }) {
     return gracefulStop({
         name: 'Deals', server, deadlineExitCode: 0, exit, signals,
         stop: [() => ctx.worker.stop(), ...extra],
-        close: [() => ctx.outbox.stop(), async () => { clearInterval(ctx.telemetryTick); if (ctx.retention) await ctx.retention.stop(); if (ctx.telemetry) await ctx.telemetry.stop(); }, () => ctx.store.close()],
+        close: [() => ctx.outbox.stop(), async () => { clearInterval(ctx.telemetryTick); if (ctx.retention) await ctx.retention.stop(); if (ctx.telemetry) await ctx.telemetry.stop(); }, () => ctx.store.close(), () => ctx.analytics?.stop()],
     });
 }
 
