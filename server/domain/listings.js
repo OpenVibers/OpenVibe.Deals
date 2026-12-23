@@ -5,7 +5,8 @@
  *
  *   hot      active offers by their latest hotness snapshot (hot@1), newest first on ties
  *   newest   active offers by first posting time
- *   search   active (or all non-disabled, with expired) offers whose title/description contain every word
+ *   search   active (or all non-disabled, with expired) offers whose title/description contain every word, the best
+ *            title matches first (searchRank), newest first among equals
  *   store    a store's offers, expired ones included and marked
  *   category active offers in one category as their source states it (migration 0007), newest first
  *   ending   active offers whose STATED end falls in a window, soonest first (an unknown end is never assumed)
@@ -19,6 +20,35 @@ const { tokens } = require('./values');
 const SEARCH_QUERY_MAX = 100;   // characters kept from the raw query
 const SEARCH_WORDS_MAX = 5;     // words matched (every word must match, so extras only narrow); extras ignored
 const SEARCH_RESULTS_MAX = 100; // rows per query, whatever the caller asks
+
+/**
+ * 12-23 (plan card 87, PRODUCT-02; UI note #1076): a search answered newest first, so a racing wheel and a coffee
+ * maker whose descriptions held "desk" and "lamp" came before the LED Desk Lamp, on /search, on /api/v1/search and so
+ * on Markets. Order by how well the TITLE matches: the exact title, then the words as a phrase (desk lamp, then desk
+ * lamps), then each word as a whole title word, then as the start of one (lamp → lamps). A description-only match
+ * comes last, newest first, as before.
+ * The title is folded like tokens() folds the query: lower case, every run of other characters one space.
+ * → { sql, params } for an ORDER BY term, highest first.
+ */
+function searchRank(words) {
+    const title = "(' ' || regexp_replace(lower(o.title), '[^[:alnum:]]+', ' ', 'g') || ' ')";
+    const like = (v) => v.replace(/[%_\\]/g, (c) => `\\${c}`);
+    const phrase = words.join(' ');
+    const params = { rk_exact: phrase, rk_phrase: `% ${like(phrase)} %`, rk_start: `% ${like(phrase)}%` };
+    const terms = [`CASE WHEN trim(${title}) = @rk_exact THEN 1000 ELSE 0 END`, `CASE WHEN ${title} LIKE @rk_phrase ESCAPE '\\' THEN 100 ELSE 0 END`,
+        // The phrase with its last word longer ("desk lamps") is still the phrase.
+        `CASE WHEN ${title} LIKE @rk_start ESCAPE '\\' THEN 50 ELSE 0 END`];
+    words.forEach((w, i) => {
+        params[`rk_w${i}`] = `% ${like(w)} %`;
+        terms.push(`CASE WHEN ${title} LIKE @rk_w${i} ESCAPE '\\' THEN 10 ELSE 0 END`);
+        // A short word is too often the start of another (an "ear" in "earth"); from three letters it counts.
+        if (w.length > 2) {
+            params[`rk_p${i}`] = `% ${like(w)}%`;
+            terms.push(`CASE WHEN ${title} LIKE @rk_p${i} ESCAPE '\\' THEN 1 ELSE 0 END`);
+        }
+    });
+    return { sql: `(${terms.join(' + ')})`, params };
+}
 
 function createListings({ store }) {
     const { db } = store;
@@ -82,7 +112,9 @@ function createListings({ store }) {
         const status = includeExpired ? "o.status <> 'disabled'" : "o.status = 'active'";
         const base = `FROM deal_offers o WHERE o.merged_into IS NULL AND ${status} AND ${where.replace(/LIKE (@w\d+)/g, "LIKE $1 ESCAPE '\\'")}`;
         const total = (await db.prepare(`SELECT COUNT(*) AS n ${base}`).get(params)).n;
-        const rows = await db.prepare(`SELECT o.* ${base} ORDER BY o.created_at DESC LIMIT @limit OFFSET @offset`).all({ ...params, limit: take, offset: skip });
+        const rank = searchRank(words);
+        const rows = await db.prepare(`SELECT o.* ${base} ORDER BY ${rank.sql} DESC, o.created_at DESC, o.seq DESC LIMIT @limit OFFSET @offset`)
+            .all({ ...params, ...rank.params, limit: take, offset: skip });
         return { total, rows, words };
     }
 
