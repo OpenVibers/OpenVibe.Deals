@@ -130,14 +130,14 @@ function createPages(ctx) {
     const FEED_TAGS = sharedSeo.feedLinkTags({ rss: '/feed.xml', atom: '/feed.atom', title: 'New deals' });
     /** The list pages: each one's path, heading, intro and rows (newest-first unless said). */
     const LISTS = {
-        hot: { path: '/hot', heading: 'Hot deals', intro: 'Ranked by community votes, newer votes counting more. Every price shows when it was observed.',
+        hot: { path: '/hot', heading: 'Hot deals', intro: 'Ranked by community vote score and how long ago each deal was first seen. Every price shows when it was observed.',
             // UI note #192 (12-08): the formula's name led the intro; it is the fold's, under it, said in words first.
-            explain: 'Each up vote counts 1 and each down vote takes 1 away; that score is divided by (the hours since the deal was first seen + 2) to the power 1.5, so a newer vote moves a deal more. The formula is hot@1, also in the API.',
+            explain: 'Upvote weight minus downvote weight gives the score. It is divided by (hours since the deal was first seen + 2) to the power 1.5. Vote recency adds no bonus. The API calls this hot@1.',
             count: async () => await listings.countActive(), rows: async (n, off) => await listings.hot(n, off), empty: 'No deals have been posted yet. Submit the first one.' },
         new: { path: '/new', heading: 'New deals', intro: 'The newest deals first. Every price shows when it was observed.',
             count: async () => await listings.countActive(), rows: async (n, off) => await listings.newest(n, off), empty: 'No deals have been posted yet. Submit the first one.' },
         ending: { path: '/ending', heading: 'Deals ending soon', intro: 'Deals whose source states an end in the next seven days, soonest first. A deal with no stated end is never listed here.',
-            description: 'Deals ending in the next seven days, soonest first, each with its stated end, its price and when that price was seen.',
+            description: 'Deals whose source states an end in the next seven days, soonest first. Price and observation time are shown when available.',
             count: async () => await listings.countEnding(store.now(), store.now() + 7 * DAY), rows: async (n, off) => await listings.endingSoon(store.now(), store.now() + 7 * DAY, n, off), empty: 'No deal states an end in the next seven days.' },
         picks: { path: '/picks', heading: 'Editors\' picks', intro: 'Deals a source\'s editors marked as their picks (DealNews\' staff picks), newest first.',
             description: 'Deals picked by DealNews\' editors, newest first, each with its price and the time it was seen.',

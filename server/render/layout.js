@@ -59,6 +59,21 @@ let RELEASE = 'dev';
 function setRelease(id) { if (id) RELEASE = String(id); }
 
 /**
+ * The page title as served (<title>, og:title, twitter:title and the Markdown twin's title). It is measured as the shell
+ * prints it: whitespace collapsed and trimmed (seo.clip does that before its 60-character cut), so "Search: a  b" does
+ * not lose the suffix for a space the page never shows. A title that already names the site is not suffixed again
+ * ("What shipped on OpenVibe.Deals · OpenVibe.Deals"); a long deal or product title keeps its full text instead of a
+ * clipped suffix when the suffix cannot fit.
+ */
+const TITLE_MAX = 60;
+const TITLE_SUFFIX = ` · ${SITE_NAME}`;
+function pageTitle(raw) {
+    const title = String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim();
+    if (!title) return SITE_NAME;
+    return title.includes(SITE_NAME) || title.length + TITLE_SUFFIX.length > TITLE_MAX ? title : `${title}${TITLE_SUFFIX}`;
+}
+
+/**
  * o: title, description, decision (required), canonical, type ('website'|'article'), image,
  *    jsonLd [], feeds [{ type, href, title }], body (HTML), viewer, config, prev, next, bodyClass,
  *    summary (one-line AI summary → ai-summary meta + WebPage JSON-LD), facts, updated, url
@@ -98,9 +113,8 @@ function renderPage(o) {
         site: 'deals',
         siteName: SITE_NAME,
         lang: o.lang,
-        // A title that already names the site is not suffixed again ("What shipped on OpenVibe.Deals · OpenVibe.Deals").
-        title: o.title ? (o.title.includes(SITE_NAME) ? o.title : `${o.title} · ${SITE_NAME}`) : SITE_NAME,
-        description: o.description || 'Deals submitted and voted on by the community, with source, price and freshness always shown.',
+        title: pageTitle(o.title),
+        description: o.description || 'Today\'s best deals, coupons and price drops — every price with its source and the time it was seen.',
         canonical: o.canonical,
         decision: o.decision,
         summary: o.summary,
