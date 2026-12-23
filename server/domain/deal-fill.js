@@ -16,6 +16,11 @@
 const { ApiError, normalizeUrl, pictureUrl } = require('./values');
 
 const SHOE_KINDS = new Set(['shoe', 'shoes', 'sneaker', 'sneakers', 'boot', 'boots', 'shoe_release']);
+// What one field shows at most: its pages, the other values pages give, and the notes. A longer answer is cut here,
+// so a huge one can neither hold the process for seconds nor overflow the stack.
+const MAX_PAGES = 10;
+const MAX_OTHERS = 10;
+const MAX_GAPS = 6;
 
 const isObj = (x) => x != null && typeof x === 'object' && !Array.isArray(x);
 const readable = (a) => isObj(a) && Array.isArray(a.things) && Array.isArray(a.sources) && Array.isArray(a.gaps);
@@ -48,7 +53,9 @@ function valueText(v) {
 function createDealFill({ config, catalog, publication, find = null, timeoutMs = 30000 }) {
     const inflight = new Map();
     const shoesBase = String(config.shoesUrl || 'https://open.shoes').replace(/\/+$/, '');
-    const shoesHost = new URL(shoesBase).host;
+    // A mistyped OV_SHOES_URL drops the OpenVibe.Shoes link; it never stops Deals from starting.
+    let shoesHost = null;
+    try { const u = new URL(shoesBase); if (u.protocol === 'https:' || u.protocol === 'http:') shoesHost = u.host; } catch { shoesHost = null; }
 
     const enabled = () => Boolean(config.find && config.find.enabled && typeof find === 'function');
 
@@ -75,7 +82,7 @@ function createDealFill({ config, catalog, publication, find = null, timeoutMs =
 
     /** A fact as a form field: its text, status, pages and the values other pages give. */
     function field(answer, fact, value) {
-        const pages = (nums) => (Array.isArray(nums) ? nums : [])
+        const pages = (nums) => (Array.isArray(nums) ? nums : []).slice(0, MAX_PAGES)
             .map((n) => answer.sources.find((s) => isObj(s) && s.n === n))
             .filter((s) => s && normalizeUrl(s.url))
             .map((s) => ({ url: normalizeUrl(s.url), title: words(s.title, 120) || new URL(s.url).host }));
@@ -83,11 +90,12 @@ function createDealFill({ config, catalog, publication, find = null, timeoutMs =
             value,
             status: fact.status === 'confirmed' ? 'confirmed' : 'reported',
             sources: pages(fact.sources),
-            others: (Array.isArray(fact.others) ? fact.others : []).filter(isObj).map((o) => ({ value: valueText(o.value), sources: pages(o.sources) })).filter((o) => o.value),
+            others: (Array.isArray(fact.others) ? fact.others : []).slice(0, MAX_OTHERS).filter(isObj).map((o) => ({ value: valueText(o.value), sources: pages(o.sources) })).filter((o) => o.value),
         };
     }
 
     function shoesLink(things) {
+        if (!shoesHost) return null;
         for (const t of things) {
             for (const m of Array.isArray(t.matches) ? t.matches : []) {
                 const u = isObj(m) ? normalizeUrl(m.url) : null;
@@ -100,11 +108,15 @@ function createDealFill({ config, catalog, publication, find = null, timeoutMs =
 
     async function build(input) {
         const [deal, product] = await Promise.all([ask('deal', input), ask('product', input)]);
-        if (deal.error && product.error) throw new ApiError(502, 'find.unavailable', deal.error === 'timeout' ? 'Reading that took too long. Fill in the form yourself, or try again.' : 'That could not be read just now. Fill in the form yourself, or try again.');
-        const fields = {};
-        const gaps = [];
         const d = deal.answer ? firstThing(deal.answer) : null;
         const p = product.answer ? firstThing(product.answer) : null;
+        // Nothing named while one of the two reads failed is a failure, not "nothing found": the read that failed
+        // may well have named it.
+        const failed = deal.error || product.error;
+        if (failed && !d && !p) throw new ApiError(502, 'find.unavailable', failed === 'timeout' ? 'Reading that took too long. Fill in the form yourself, or try again.' : 'That could not be read just now. Fill in the form yourself, or try again.');
+        const fields = {};
+        const gaps = [];
+        const notes = (answer) => answer.gaps.slice(0, MAX_GAPS);
         if (d) {
             const put = (name, fact, value) => { if (fact && value) fields[name] = field(deal.answer, fact, value); };
             const page = factOf(d, 'page');
@@ -126,7 +138,7 @@ function createDealFill({ config, catalog, publication, find = null, timeoutMs =
                 put('description', { status: facts.every((f) => f.status === 'confirmed') ? 'confirmed' : 'reported', sources: [...new Set(facts.flatMap((f) => f.sources || []))] },
                     lines.map(([f, label]) => `${label}: ${valueText(f.value)}`).join('\n'));
             }
-        } else gaps.push(...(deal.answer ? deal.answer.gaps : ['The offer could not be read just now.']));
+        } else gaps.push(...(deal.answer ? notes(deal.answer) : ['The offer could not be read just now.']));
         if (p) {
             fields.product_name = field(product.answer, { status: p.confidence === 'high' ? 'confirmed' : 'reported', sources: (factOf(p, 'model') || {}).sources }, words(p.name, 200));
             const code = factOf(p, 'code');
@@ -140,8 +152,8 @@ function createDealFill({ config, catalog, publication, find = null, timeoutMs =
             const hit = value ? await catalog.matchAlias(kind, value) : null;
             if (hit) { match = { slug: hit.slug, name: hit.name, url: publication.productPath(hit) }; break; }
         }
-        if (!d && !p) gaps.push(...(product.answer ? product.answer.gaps : []));
-        return { url: input.url || (fields.url ? fields.url.value : null), fields, product: match, shoes: shoesLink(things), gaps: [...new Set(gaps.filter((g) => typeof g === 'string' && g))].slice(0, 6), recognised: things.length > 0 };
+        if (!d && !p) gaps.push(...(product.answer ? notes(product.answer) : []));
+        return { url: input.url || (fields.url ? fields.url.value : null), fields, product: match, shoes: shoesLink(things), gaps: [...new Set(gaps.filter((g) => typeof g === 'string' && g))].slice(0, MAX_GAPS), recognised: things.length > 0 };
     }
 
     /** Fill for one signed-in person. → { url, fields, product, shoes, gaps, recognised }. */

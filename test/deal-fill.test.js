@@ -58,6 +58,16 @@ const field = (page, name) => ([...page.matchAll(new RegExp(`name="${name}"[^>]*
         });
     } finally { await off.close(); }
 
+    await check('a mistyped OV_SHOES_URL drops the shoe link; it never stops Deals from starting', async () => {
+        const { createDealFill } = require('../server/domain/deal-fill');
+        const catalog = { normAlias: () => null, matchAlias: async () => null };
+        assert.doesNotThrow(() => createDealFill({ config: { find: { enabled: false }, shoesUrl: 'open.shoes' }, catalog, publication: {} }));
+        const on = createDealFill({ config: { find: { enabled: true }, shoesUrl: 'open.shoes' }, catalog, publication: {}, find: async (input) => JSON.parse(JSON.stringify(input.profile === 'deal' ? DEAL : PRODUCT)) });
+        const r = await on.fill('usr_x', { url: 'https://www.timberland.co.jp/sonic' });
+        assert.strictEqual(r.shoes, null);
+        assert.strictEqual(r.fields.price.value, '39600');
+    });
+
     // Fills are capped at 6 a minute per person: each check starts a new minute.
     let limitsAt = Date.now();
     const t = await boot({ find, env: { DEALS_FIND: 'on', DEALS_FIND_TIMEOUT_MS: '1000' }, limitsNow: () => limitsAt });
@@ -123,6 +133,41 @@ const field = (page, name) => ([...page.matchAll(new RegExp(`name="${name}"[^>]*
                 assert.strictEqual(field(bad.text, 'url'), 'https://shop.example/boot', 'the link stays in the box');
                 find.plan = async () => ({ hello: 'not an answer' });
                 assert.strictEqual((await t.get('/api/v1/offers/fill', { as: alice, json: { url: 'https://shop.example/boot' } })).status, 502, 'an unreadable answer is an error');
+            } finally { find.plan = plan; }
+        });
+
+        await step('one read failing while the other names nothing is an error, never "nothing found"', async () => {
+            const plan = find.plan;
+            try {
+                for (const broken of ['deal', 'product']) {
+                    find.plan = async (input) => { if (input.profile === broken) throw Object.assign(new Error('upstream 503'), { status: 503 }); return { ...NOTHING }; };
+                    const api = await t.get('/api/v1/offers/fill', { as: bob, json: { url: 'https://shop.example/half' } });
+                    assert.strictEqual(api.status, 502, `${broken} failed: ${api.text.slice(0, 200)}`);
+                    const page = await t.get('/submit/fill', { as: bob, form: { url: 'https://shop.example/half' } });
+                    assert.strictEqual(page.status, 502, `${broken} failed on the page`);
+                    assert.ok(page.text.includes('That could not be read just now') && !page.text.includes('Nothing was filled in.'));
+                }
+            } finally { find.plan = plan; }
+        });
+
+        await step('a huge answer is cut to what a field shows: no 500, no stall', async () => {
+            const plan = find.plan;
+            const many = Array.from({ length: 2000 }, (_, i) => ({ n: i + 1, url: `https://s${i}.example/p`, title: `Page ${i}` }));
+            const all = many.map((s) => s.n);
+            try {
+                find.plan = async (input) => (input.profile === 'deal'
+                    ? { things: [{ name: 'Boot', kind: 'product', facts: [{ field: 'price', value: { amount: 10, currency: 'USD' }, status: 'reported', sources: all, others: Array.from({ length: 40 }, (_, i) => ({ value: { amount: 11 + i, currency: 'USD' }, sources: all })) }] }], sources: many, gaps: [] }
+                    : { things: [], sources: [], gaps: [] });
+                const r = await t.get('/api/v1/offers/fill', { as: bob, json: { url: 'https://shop.example/huge' } });
+                assert.strictEqual(r.status, 200, r.text.slice(0, 200));
+                const price = r.json().fields.price;
+                assert.strictEqual(price.sources.length, 10, 'at most 10 pages under a field');
+                assert.strictEqual(price.others.length, 10, 'at most 10 other values');
+                assert.ok(price.others.every((o) => o.sources.length === 10));
+                find.plan = async () => ({ things: [], sources: [], gaps: new Array(300000).fill('Nothing could be named.') });
+                const none = await t.get('/api/v1/offers/fill', { as: bob, json: { url: 'https://shop.example/huge-gaps' } });
+                assert.strictEqual(none.status, 200, none.text.slice(0, 200));
+                assert.deepStrictEqual(none.json().gaps, ['Nothing could be named.']);
             } finally { find.plan = plan; }
         });
 
