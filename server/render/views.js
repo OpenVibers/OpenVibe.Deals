@@ -432,25 +432,55 @@ ${pv.aliases.length ? html`<h2>Also known as</h2><ul class="aliases">${pv.aliase
 <p class="meta"><a href="${urls.productPath(p)}.json">This product as JSON</a></p>`;
 }
 
-function submitForm({ csrf, values = {}, error }) {
+/** Where a filled-in field came from, under its input: its status, its pages, and what other pages say. */
+function fillNote(name, f) {
+    if (!f) return '';
+    const links = (list) => list.map((x, i) => html`${i ? ', ' : ''}<a href="${safeHref(x.url)}" rel="nofollow noopener" target="_blank">${x.title}</a>`);
+    const who = f.sources.length ? html`${f.status === 'confirmed' ? 'Confirmed by' : 'Said by'} ${links(f.sources)}` : 'Named by OpenVibe Find, with no page to show';
+    const others = f.others.length ? html` Other pages say ${f.others.map((o, i) => html`${i ? '; ' : ''}${o.value}${o.sources.length ? html` (${links(o.sources)})` : ''}`)}.` : '';
+    return html`<p class="meta fill-src" id="src-${name}">Filled in. ${who}.${others}</p>`;
+}
+
+function fillBox({ csrf, fill }) {
+    const r = fill.result;
+    const count = r ? Object.keys(r.fields).length : 0;
+    return html`<form method="post" action="/submit/fill" class="card" aria-labelledby="fill-h">${csrfField(csrf)}
+<h2 id="fill-h">Fill it in from a link</h2>
+<p class="meta">Paste the deal's link, a link to a photo of it, or both. OpenVibe Find reads it and fills in the form below, with where each part came from. Nothing is posted until you check it and press Submit deal.</p>
+<label for="f-url">Link to the deal</label><input id="f-url" name="url" type="url" value="${fill.input.url || ''}">
+<label for="f-photo">Link to a photo (optional)</label><input id="f-photo" name="image_url" type="url" value="${fill.input.image_url || ''}">
+<button type="submit">Fill in</button>
+</form>
+${fill.error ? html`<p class="notice error" role="alert">${fill.error}</p>` : ''}
+${r ? html`<div class="notice" role="status"><p>${count ? `Filled in ${count} ${count === 1 ? 'field' : 'fields'}. Check each one against the store's page.` : 'Nothing was filled in.'}${r.gaps.length ? html` ${r.gaps.join(' ')}` : ''}</p>
+${r.shoes ? html`<p>This is a shoe: <a href="${r.shoes}">its page on OpenVibe.Shoes</a>.</p>` : ''}</div>` : ''}`;
+}
+
+function submitForm({ csrf, values = {}, error, fill = null, product = null }) {
     const val = (k) => (values[k] == null ? '' : values[k]);
+    const r = fill && fill.result;
+    const matched = (r && r.product) || product;
+    const note = (k) => fillNote(k, r && r.fields[k]);
+    const desc = (k) => (r && r.fields[k] ? raw(` aria-describedby="src-${k}"`) : '');
     return html`<h1>Submit a deal</h1>
-<p class="lede">Link to the offer and say what you see on the page now. Leave anything you did not see empty — Deals never fills in a price, currency, shipping or availability for you.</p>
+<p class="lede">${fill ? 'Link to the offer and say what you see on the page now. Anything filled in from a link says where it came from: check it against the page before you post.' : 'Link to the offer and say what you see on the page now. Leave anything you did not see empty — Deals never fills in a price, currency, shipping or availability for you.'}</p>
+${fill ? fillBox({ csrf, fill }) : ''}
 ${error ? html`<p class="notice error" role="alert">${error}</p>` : ''}
 <form method="post" action="/submit" class="card">${csrfField(csrf)}
-<label for="s-url">Link to the offer</label><input id="s-url" name="url" type="url" required value="${val('url')}">
-<label for="s-title">Title</label><input id="s-title" name="title" required minlength="3" maxlength="200" value="${val('title')}">
-<label for="s-price">Price you see now</label><input id="s-price" name="price" inputmode="decimal" placeholder="19.99" value="${val('price')}">
-<label for="s-currency">Currency (ISO code)</label><input id="s-currency" name="currency" maxlength="3" placeholder="USD" value="${val('currency')}">
+<label for="s-url">Link to the offer</label><input id="s-url" name="url" type="url" required value="${val('url')}"${desc('url')}>${note('url')}
+<label for="s-title">Title</label><input id="s-title" name="title" required minlength="3" maxlength="200" value="${val('title')}"${desc('title')}>${note('title')}
+<label for="s-price">Price you see now</label><input id="s-price" name="price" inputmode="decimal" placeholder="19.99" value="${val('price')}"${desc('price')}>${note('price')}
+<label for="s-currency">Currency (ISO code)</label><input id="s-currency" name="currency" maxlength="3" placeholder="USD" value="${val('currency')}"${desc('currency')}>${note('currency')}
 <label for="s-ship">Shipping cost</label><input id="s-ship" name="shipping" inputmode="decimal" value="${val('shipping')}">
 <label for="s-shipnote">Shipping note</label><input id="s-shipnote" name="shipping_note" maxlength="200" placeholder="free over 35" value="${val('shipping_note')}">
 <label for="s-cond">Condition</label><select id="s-cond" name="condition"><option value="">not stated</option>${CONDITIONS.map((c) => html`<option${val('condition') === c ? raw(' selected') : ''}>${c}</option>`)}</select>
 <label for="s-avail">Availability</label><select id="s-avail" name="availability"><option value="">not stated</option>${AVAILABILITY.map((a) => html`<option value="${a}"${val('availability') === a ? raw(' selected') : ''}>${AVAILABILITY_LABEL[a]}</option>`)}</select>
-<label for="s-exp">Ends, in UTC (only if the store states it)</label><input id="s-exp" name="expires_at" type="datetime-local" value="${val('expires_at')}">
-<label for="s-store">Store name (optional)</label><input id="s-store" name="store_name" maxlength="120" value="${val('store_name')}">
-<label for="s-prod">Product name (optional, links price comparison)</label><input id="s-prod" name="product_name" maxlength="200" value="${val('product_name')}">
-<label for="s-gtin">Product barcode / GTIN (optional)</label><input id="s-gtin" name="product_gtin" inputmode="numeric" value="${val('product_gtin')}">
-<label for="s-desc">Description (Markdown)</label><textarea id="s-desc" name="description" rows="5" maxlength="4000">${val('description')}</textarea>
+<label for="s-exp">Ends, in UTC (only if the store states it)</label><input id="s-exp" name="expires_at" type="datetime-local" value="${val('expires_at')}"${desc('expires_at')}>${note('expires_at')}
+<label for="s-store">Store name (optional)</label><input id="s-store" name="store_name" maxlength="120" value="${val('store_name')}"${desc('store_name')}>${note('store_name')}
+<label for="s-prod">Product name (optional, links price comparison)</label><input id="s-prod" name="product_name" maxlength="200" value="${val('product_name')}"${desc('product_name')}>${note('product_name')}
+${matched ? html`<label><input type="checkbox" name="product_slug" value="${matched.slug}" checked> Link it to <a href="${matched.url}">${matched.name}</a>, already on OpenVibe.Deals</label>` : ''}
+<label for="s-gtin">Product barcode / GTIN (optional)</label><input id="s-gtin" name="product_gtin" inputmode="numeric" value="${val('product_gtin')}"${desc('product_gtin')}>${note('product_gtin')}
+<label for="s-desc">Description (Markdown)</label><textarea id="s-desc" name="description" rows="5" maxlength="4000"${desc('description')}>${val('description')}</textarea>${note('description')}
 <button type="submit">Submit deal</button>
 </form>`;
 }

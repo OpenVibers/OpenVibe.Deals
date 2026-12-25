@@ -277,3 +277,4 @@ code { overflow-wrap: anywhere; }
   .seller-list a { display: inline-flex; align-items: center; min-height: 44px; }
   .ov-sel { min-height: 44px !important; }
 }
+.fill-src { overflow-wrap: anywhere; }

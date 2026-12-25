@@ -86,8 +86,16 @@ function createCatalog({ store }) {
         return { product, created, conflicts };
     }
 
+    /** The product one alias names, or null. Read only: unlike resolve(), it never adds an alias or a product. */
+    async function matchAlias(kind, value) {
+        const norm = ALIAS_KINDS.includes(kind) ? normAlias(kind, value) : null;
+        const hit = norm ? await q.alias.get(kind, norm) : null;
+        return hit ? (await q.productById.get(hit.product_id)) || null : null;
+    }
+
     return {
         ensureStore,
+        matchAlias,
         storeLabel,
         store: async (id) => (id ? await q.storeById.get(id) : null),
         storeByDomain: async (d) => await q.storeByDomain.get(String(d || '').toLowerCase()),

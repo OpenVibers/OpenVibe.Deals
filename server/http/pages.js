@@ -17,6 +17,7 @@ const showcase = require('openvibe-shared/showcase');
  *   GET  /s/:domain              a store's deals
  *   GET  /search?q=              search (noindex)
  *   GET|POST /submit             submit a deal
+ *   POST /submit/fill            fill the submit form in from a link or a photo (OpenVibe Find; DEALS_FIND=on only)
  *   GET|POST /watches            watches and saved searches; POST /watches/:id/delete
  *   GET  /mod                    moderators: flags (incl. vote rings), reviews, possible duplicates
  *   POST /mod/offers/:slug/(merge|unmerge|disable|enable|review|expire), /mod/flags/:id/(resolve|dismiss)
@@ -51,7 +52,7 @@ class GlossaryUnavailable extends Error {}
 const SHARE_HEAD = `<link rel="stylesheet" href="${require('openvibe-shared/serve').url('ov-share.css')}"><script src="${require('openvibe-shared/serve').url('ov-share.js')}" defer></script>`;
 
 function createPages(ctx) {
-    const { config, store, reads, catalog, publication, listings, offers, votes, watches, flags, community, access, viewers, actorLimits } = ctx;
+    const { config, store, reads, catalog, publication, listings, offers, votes, watches, flags, community, access, viewers, actorLimits, dealFill } = ctx;
     const router = express.Router();
     router.use(viewers.middleware({ services: false }));
     // Per-actor limits on the forms (http/actor-limits.js), before the form is read: each shares its budget
@@ -610,7 +611,25 @@ function createPages(ctx) {
         if (!signedIn(req)) {
             return send(req, res, 200, { title: 'Submit a deal', decision: pageDecision('/submit', { indexable: false }), body: views.message({ heading: 'Submit a deal', text: 'Sign in with your OpenVibe account to submit a deal.', action: { href: '/auth/login?next=%2Fsubmit', label: 'Sign in' } }) });
         }
-        send(req, res, 200, { title: 'Submit a deal', decision: pageDecision('/submit', { indexable: false }), body: views.submitForm({ csrf: csrf(req) }) });
+        send(req, res, 200, { title: 'Submit a deal', decision: pageDecision('/submit', { indexable: false }), body: views.submitForm({ csrf: csrf(req), fill: fillState() }) });
+    }));
+
+    // Fill in the form from a link or a photo (OpenVibe Find, domain/deal-fill.js): behind DEALS_FIND, off by default.
+    // Nothing is posted: the filled form comes back with where each field came from, for the person to check.
+    const fillState = (input = {}, result = null, error = null) => (dealFill.enabled() ? { input, result, error } : null);
+    router.post('/submit/fill', (req, res, next) => (dealFill.enabled() ? next() : notFound(req, res)), B('deals.offer.fill'), form, wrap(async (req, res) => {
+        if (!formGuard(req, res, '/submit')) return;
+        const b = req.body || {};
+        const input = { url: typeof b.url === 'string' ? b.url.slice(0, 2048) : '', image_url: typeof b.image_url === 'string' ? b.image_url.slice(0, 2048) : '' };
+        try {
+            const r = await dealFill.fill(req.viewer.subject, input);
+            const values = Object.fromEntries(Object.entries(r.fields).map(([k, f]) => [k, f.value]));
+            send(req, res, 200, { title: 'Submit a deal', decision: pageDecision('/submit', { indexable: false }), body: views.submitForm({ csrf: csrf(req), values: { ...values, url: r.url || '' }, fill: fillState(input, r) }) });
+        } catch (err) {
+            if (!(err instanceof ApiError)) throw err;
+            if (err.extra && err.extra.retry_after) res.set('Retry-After', String(err.extra.retry_after));
+            send(req, res, err.status, { title: 'Submit a deal', decision: pageDecision('/submit', { indexable: false }), body: views.submitForm({ csrf: csrf(req), values: { url: input.url }, fill: fillState(input, null, err.message) }) });
+        }
     }));
 
     router.post('/submit', B('deals.offer.submit'), form, wrap(async (req, res) => {
@@ -622,6 +641,8 @@ function createPages(ctx) {
             // datetime-local has no zone: it is read as UTC, and the form says so on the page it renders.
             expires_at: b.expires_at ? `${b.expires_at}${/Z|[+-]\d\d:\d\d$/.test(b.expires_at) ? '' : 'Z'}` : null,
             product: b.product_name || b.product_gtin ? { name: b.product_name, gtin: b.product_gtin } : null,
+            // The product a fill matched, ticked by the person: linked by its slug, never created again.
+            product_slug: typeof b.product_slug === 'string' && b.product_slug ? b.product_slug : undefined,
         };
         try {
             const { offer } = await offers.submit(req.viewer, input, { ip: ip(req), traceparent: req.ov && req.ov.traceparent });
@@ -629,7 +650,9 @@ function createPages(ctx) {
         } catch (err) {
             if (!(err instanceof ApiError)) throw err;
             if (err.code === 'offer.duplicate') return res.redirect(303, `${new URL(err.extra.existing.url).pathname}?duplicate=1`);
-            send(req, res, err.status, { title: 'Submit a deal', decision: pageDecision('/submit', { indexable: false }), body: views.submitForm({ csrf: csrf(req), values: b, error: err.message }) });
+            // The product a fill matched stays ticked when the form comes back with an error.
+            const kept = input.product_slug ? await catalog.productBySlug(input.product_slug) : null;
+            send(req, res, err.status, { title: 'Submit a deal', decision: pageDecision('/submit', { indexable: false }), body: views.submitForm({ csrf: csrf(req), values: b, error: err.message, fill: fillState(), product: kept ? { slug: kept.slug, name: kept.name, url: publication.productPath(kept) } : null }) });
         }
     }));
 
