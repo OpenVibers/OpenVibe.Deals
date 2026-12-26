@@ -392,6 +392,7 @@ full list with audiences is under [Grants the Network must hold](#grants-the-net
 | Sources imports: mapping as stated, review gate, idempotent replays, revisions, dedupe by link, re-confirmation, removal → disabled + tombstone, signed event wake-up with inbox, honest failure | `test/import.test.js` |
 | Useful without JavaScript: no seed deals, forms with tokens, votes, Community comments (referenced), product/store/search pages, expiry (submitter and stated), moderation (410, feeds, sitemaps, Search, thread hidden), feeds, robots, llms, sitemaps, operations endpoints | `test/pages.test.js` |
 | API: one capability per route, `X-OV-Subject`, problem+json with request ids, AI text held for a person's review, votes, product resolve, merge grants, every event and Search document valid against openvibe-contracts | `test/api.test.js` |
+| Views on every deal through openvibe-shared's one system: every card (home, lists, shop, seller, category, search) carries `data-ov-view="deals:offer:<id>"` and a count place after its time, the deal page shows the number and opens one view (also after a boost swap); a deal under review, removed, merged or in an unknown state carries neither and opens nothing | `test/deal-views.test.js` |
 | The contract proposals are valid against the released schemas and match the code | `test/contracts.test.js` |
 | Service-token capabilities are the contracts library's decision, not a local one: every guarded id is defined by the release and the deals manifest, and exact, prefix, denied and unknown ids answer as `capabilities.check` does | `test/capabilities.test.js` |
 
@@ -504,6 +505,6 @@ Part of the [OpenVibe network](https://openvibe.network). Built in the open by [
 <!-- versions:start -->
 - openvibe-contracts: v0.506.0
 - openvibe-sdk: v0.249.0
-- openvibe-shared: v4.528.0
+- openvibe-shared: v4.531.0
 - openvibe-publishing: v1.18.0
 <!-- versions:end -->

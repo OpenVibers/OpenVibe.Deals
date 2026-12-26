@@ -21,6 +21,7 @@ const { AVAILABILITY_LABEL, CONDITIONS, AVAILABILITY } = require('../domain/valu
 const { savingOf } = require('../domain/price-trend');
 const { remindLink } = require('./remind');
 const { respace } = require('../domain/respace');
+const { viewAttr, viewCount, viewOpen } = require('./view-ref');
 
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -213,14 +214,14 @@ function offerCard(v, urls) {
     // "Remind me" for the moment the deal ends (plan L48 R3): a quiet link beside the end the card states, only when
     // the end is stated and still ahead.
     const remind = remindLink(r, { now: v.now, shop: v.store ? (v.store.name || v.store.domain) : '', url: urls.abs ? urls.abs(href) : '' });
-    return html`<li class="deal-item">
+    return html`<li class="deal-item"${viewAttr(r)}>
 <div class="deal-body">
 <h2 class="deal-title"><a href="${href}">${r.title}</a> ${statusBadge(r)}</h2>
 ${priceRow(v)}
 ${seenLine(v)}
 ${r.status === 'expired' ? '' : html`<p class="dl-when">${expiryLine(r, v.now)}${remind ? raw(remind) : ''}</p>`}
 ${attributionLine(v.attribution)}
-<p class="meta">${r.seller ? html`<a class="seller" href="${urls.sellerPath ? urls.sellerPath(r.seller) : '#'}">at ${r.seller}</a> · ` : ''}${v.store ? html`<a href="${urls.storePath(v.store)}">${v.store.name || v.store.domain}</a> · ` : ''}${v.product ? html`<a href="${urls.productPath(v.product)}">${v.product.name}</a> · ` : ''}posted ${timeEl(r.created_at)}${r.origin === 'import' ? ' · imported from a source' : ''}</p>
+<p class="meta">${r.seller ? html`<a class="seller" href="${urls.sellerPath ? urls.sellerPath(r.seller) : '#'}">at ${r.seller}</a> · ` : ''}${v.store ? html`<a href="${urls.storePath(v.store)}">${v.store.name || v.store.domain}</a> · ` : ''}${v.product ? html`<a href="${urls.productPath(v.product)}">${v.product.name}</a> · ` : ''}posted ${timeEl(r.created_at)}${viewCount(r)}${r.origin === 'import' ? ' · imported from a source' : ''}</p>
 </div>
 <div class="deal-side">${sparkline(v.trend)}${voteLine(v, href)}</div></li>`;
 }
@@ -370,7 +371,7 @@ ${r.review_state === 'pending' && r.text_origin === 'imported' ? html`<p class="
 ${r.seller ? html`<dt>Sold by</dt><dd>${urls.sellerPath ? html`<a href="${urls.sellerPath(r.seller)}">${r.seller}</a>` : r.seller} <span class="meta">(as the source states it)</span></dd>` : ''}
 <dt>${r.seller ? 'Link goes to' : 'Store'}</dt><dd>${v.store ? html`<a href="${urls.storePath(v.store)}">${v.store.name || v.store.domain}</a>` : 'not stated'}</dd>
 <dt>Product</dt><dd>${v.product ? html`<a href="${urls.productPath(v.product)}">${v.product.name}</a>` : 'not linked'}</dd>
-<dt>Posted</dt><dd>${timeEl(r.created_at)} ${r.origin === 'import' ? '(imported)' : '(by a member)'}</dd>
+<dt>Posted</dt><dd>${timeEl(r.created_at)} ${r.origin === 'import' ? '(imported)' : '(by a member)'}${viewCount(r, { standalone: true })}</dd>
 </dl>
 <h2 id="history">Price history</h2>
 ${priceChart(v.trend)}
@@ -409,6 +410,7 @@ ${(mergedComments || []).map((mc) => html`<h3>Discussion from the merged listing
 </section>
 ${r.title ? html`<section class="dl-related" data-ov-related data-q="${r.title}" data-site="openvibe.deals" data-limit="6"></section>` : ''}
 <p class="meta"><a href="${urls.offerPath(r)}.json">This deal as JSON</a> · indexability: ${dto.indexability.robots}${dto.indexability.reasons.length ? ` (${dto.indexability.reasons.map((x) => x.code).join(', ')})` : ''}${sourceLinks || ''}</p>
+${viewOpen(r, ovServe.url('ov-views.js'))}
 </article>`;
 }
 

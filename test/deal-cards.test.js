@@ -28,7 +28,7 @@ const ratio = (a, b) => {
     const card = (html, title) => {
         const i = html.indexOf(`>${title}</a>`);
         assert.ok(i > 0, `a card for ${title}`);
-        return html.slice(html.lastIndexOf('<li class="deal-item">', i), html.indexOf('</li>', i));
+        return html.slice(html.lastIndexOf('<li class="deal-item"', i), html.indexOf('</li>', i));
     };
 
     await check('one price: the price, when it was seen, one price on record, expiry unknown, no sparkline', async () => {
