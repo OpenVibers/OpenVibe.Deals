@@ -48,15 +48,20 @@ function viewCount(r, { sep = ' · ', standalone = false } = {}) {
 }
 
 /**
- * The deal page's open (OpenVibeViews.open): ov-views.js, then one open. On a full load the deferred script has run by
- * DOMContentLoaded; when boost.js swaps one deal page for another (the same scripts), it runs this inline script once
- * after the swap, when the document has long loaded: then the open is at once. Nothing when the deal is not counted.
+ * The deal page's open (OpenVibeViews.open): ov-views.js, then one open. The open counts visible time (at 5 s, 60 s) and
+ * only pagehide ends it: ov-views.js 4.531 gives no handle to stop it. So a counted deal page is never swapped in place by
+ * boost.js (pages.js gives it boostScope = its ref, and its boost marker names that scope): from deal A to deal B, or to
+ * any other page, the move is a real page load, A's open ends on pagehide with the time it was seen, and B opens on its
+ * own load (DOMContentLoaded, after the deferred script). The one swap left is to the same deal (the same marker): A is
+ * still what is shown, so its open runs on and the inline script does not open it a second time in this document.
+ * Nothing when the deal is not counted.
  */
 function viewOpen(r, scriptUrl) {
     if (!viewRef(r)) return '';
     const ref = JSON.stringify({ service: 'deals', kind: 'offer', id: r.id }).replace(/</g, '\\u003c');
+    const key = JSON.stringify(viewRef(r)).replace(/</g, '\\u003c');
     return raw(`<script src="${String(scriptUrl).replace(/"/g, '&quot;')}" defer></script>
-<script>(function () { function go() { var V = window.OpenVibeViews; if (V && V.open) V.open(${ref}); } if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go, { once: true }); else go(); })();</script>`);
+<script>(function () { function go() { var V = window.OpenVibeViews, o = window.__dealsOpened || (window.__dealsOpened = {}); if (!V || !V.open || o[${key}]) return; o[${key}] = 1; V.open(${ref}); } if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go, { once: true }); else go(); })();</script>`);
 }
 
 module.exports = { offerCounted, viewRef, viewAttr, viewCount, viewOpen };

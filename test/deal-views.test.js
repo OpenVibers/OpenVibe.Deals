@@ -21,6 +21,83 @@ function cardOf(html, title) {
     return html.slice(start, html.indexOf('</li>', i) + 5);
 }
 
+/**
+ * One browser tab on a fake clock, for the deal page's open: every page load is its own realm running the pinned
+ * openvibe-shared ov-views.js (deferred, then DOMContentLoaded) and the page's own inline open; Media's POSTs are kept.
+ * A move goes as openvibe-shared boost.js's go() decides it: <main> is swapped in place (the inline scripts run again
+ * in the same document) only when the next page has the same ov-boost marker and the same external scripts; anything
+ * else is a real load, where the old page gets pagehide and its timers never fire again.
+ */
+function browserTab(origin = 'https://openvibe.deals') {
+    const vm = require('vm');
+    const viewsJs = fs.readFileSync(require.resolve('openvibe-shared/ov-views'), 'utf8');
+    const tab = { now: Date.UTC(2026, 11, 26), seq: 0, timers: [], posts: [], session: null, page: null, swaps: 0, loads: 0 };
+    const inlineOpen = (html) => [...html.matchAll(/<script>(\(function \(\) \{ function go\(\)[\s\S]*?)<\/script>/g)].map((m) => m[1]);
+    const marker = (html) => { const m = /<meta name="ov-boost" content="([^"]*)">/.exec(html); return m ? m[1].replace(/&amp;/g, '&') : null; };
+    const scripts = (html) => [...html.matchAll(/<script\b[^>]*\ssrc="([^"]+)"/g)]
+        .map((m) => { const u = new URL(m[1].replace(/&amp;/g, '&'), origin); return u.origin + u.pathname; }).sort().join('\n');
+    function load(html) {
+        const winL = {}, docL = {};
+        const on = (m) => (type, fn) => { (m[type] = m[type] || []).push(fn); };
+        const off = (m) => (type, fn) => { m[type] = (m[type] || []).filter((f) => f !== fn); };
+        const page = { html, marker: marker(html), scripts: scripts(html), winL, docL };
+        const document = { readyState: 'loading', hidden: false, currentScript: null, addEventListener: on(docL), removeEventListener: off(docL), querySelectorAll: () => [], querySelector: () => null, getElementById: () => null };
+        const sandbox = {
+            document, navigator: {}, location: { hostname: new URL(origin).hostname, origin, href: origin + '/' },
+            __clock: () => tab.now,
+            sessionStorage: { getItem: () => tab.session, setItem: (k, v) => { tab.session = v; } },
+            fetch: (url, init) => { tab.posts.push({ url, at: tab.now, events: JSON.parse(init.body).events }); return Promise.resolve({ ok: true, json: async () => ({}) }); },
+            setTimeout: (fn, ms) => { const id = ++tab.seq; tab.timers.push({ id, page, at: tab.now + Math.max(0, Number(ms) || 0), fn }); return id; },
+            clearTimeout: (id) => { tab.timers = tab.timers.filter((x) => x.id !== id); },
+            addEventListener: on(winL), removeEventListener: off(winL),
+        };
+        sandbox.window = sandbox;
+        page.ctx = vm.createContext(sandbox);
+        vm.runInContext('Date.now = function () { return __clock(); };', page.ctx);   // the realm's own Date, on the tab's clock
+        page.document = document;
+        for (const js of inlineOpen(html)) vm.runInContext(js, page.ctx);    // parsed: the inline open waits
+        document.readyState = 'interactive';
+        vm.runInContext(viewsJs, page.ctx);                                // the deferred ov-views.js
+        for (const fn of docL.DOMContentLoaded || []) fn();
+        document.readyState = 'complete';
+        tab.page = page; tab.loads++;
+    }
+    function leave(persisted = false) {
+        const old = tab.page;
+        if (!old) return;
+        for (const fn of [...(old.winL.pagehide || [])]) fn({ type: 'pagehide', persisted });
+        tab.timers = tab.timers.filter((x) => x.page !== old);              // an unloaded page runs nothing more
+        tab.page = null;
+    }
+    tab.open = load;
+    tab.go = (html) => {
+        const here = tab.page;
+        if (here && marker(html) === here.marker && scripts(html) === here.scripts) {
+            for (const js of inlineOpen(html)) vm.runInContext(js, here.ctx);    // swapped: runInlineScripts, document loaded
+            tab.swaps++;
+            return 'swap';
+        }
+        leave();
+        load(html);
+        return 'load';
+    };
+    tab.advance = (ms) => {
+        const end = tab.now + ms;
+        for (;;) {
+            const next = tab.timers.filter((x) => x.at <= end).sort((a, b) => a.at - b.at || a.id - b.id)[0];
+            if (!next) break;
+            tab.timers = tab.timers.filter((x) => x !== next);
+            tab.now = next.at;
+            next.fn();
+        }
+        tab.now = end;
+    };
+    tab.close = () => leave();
+    /** Every open Media was sent for one deal id: [seconds, …] in order. */
+    tab.opens = (id) => tab.posts.flatMap((p) => p.events).filter((e) => e.how === 'open' && e.ref.id === id).map((e) => e.seconds);
+    return tab;
+}
+
 (async () => {
     const t = await boot();
     const alice = t.network.addUser('alice');
@@ -56,7 +133,7 @@ function cardOf(html, title) {
         assert.doesNotMatch(r.text, /<article class="deal"[^>]*data-ov-view=/, 'the page is an open, not an impression');
     });
 
-    await check('the open also runs when boost.js swaps one deal page for another (the document has loaded), once', async () => {
+    await check('the open waits for the deferred script while the page loads, and runs at once in a loaded document', async () => {
         const vm = require('vm');
         const inline = /<script>(\(function \(\) \{ function go\(\)[\s\S]*?)<\/script>/.exec((await t.get(`/d/${pub.slug}`)).text)[1];
         for (const readyState of ['complete', 'loading']) {
@@ -100,6 +177,49 @@ function cardOf(html, title) {
         assert.strictEqual(r.status, 410);
         assert.doesNotMatch(r.text, /data-ov-view|V\.open\(/);
         assert.ok(!(await t.get('/new')).text.includes(`deals:offer:${removed.id}`));
+    });
+
+    await check('boost-next-deal-ends-previous-reading: deal A for 1 s, a boosted move to deal B, B shown to 5 s: A ends at the move', async () => {
+        const other = await t.submit(alice, { url: 'https://shop.example/mixer', title: 'Stand mixer', price: '89.00', currency: 'USD' });
+        const pageA = (await t.get(`/d/${pub.slug}`)).text;
+        const pageB = (await t.get(`/d/${other.slug}`)).text;
+        const tab = browserTab();
+        tab.open(pageA);
+        tab.advance(1000);
+        const move = tab.go(pageB);
+        tab.advance(4000);                                                  // t = 5 s, B still shown
+        tab.close();
+        assert.deepStrictEqual(tab.opens(pub.id), [0, 1], 'A: opened, then ended at the move with the one second it was seen; no 5 s while B was shown');
+        assert.deepStrictEqual(tab.opens(other.id), [0, 4], 'B: opened at the move, 4 s seen when the tab closed');
+        assert.strictEqual(move, 'load', 'one counted deal page is not swapped for another: the move is a page load');
+
+        // The marker that makes it so: a counted deal page names its own ref; every other page keeps the plain one.
+        const m = (html) => /<meta name="ov-boost" content="([^"]*)">/.exec(html)[1];
+        const plain = m((await t.get('/new')).text);
+        assert.match(plain, /^deals@[^~]+$/);
+        assert.strictEqual(m(pageA), `${plain}~deals:offer:${pub.id}`);
+        assert.strictEqual(m(pageB), `${plain}~deals:offer:${other.id}`);
+        assert.strictEqual(m((await t.get(`/d/${pending.slug}`)).text), plain, 'a deal page that opens nothing still swaps as before');
+
+        // A move from a list to deal A and on to another page is a load each way too, so A's time stops when it is left.
+        const list = (await t.get('/new')).text;
+        const tab2 = browserTab();
+        tab2.open(list);
+        assert.strictEqual(tab2.go(pageA), 'load');
+        tab2.advance(2000);
+        assert.strictEqual(tab2.go(list), 'load');
+        tab2.advance(10000);
+        tab2.close();
+        assert.deepStrictEqual(tab2.opens(pub.id), [0, 2]);
+
+        // The one swap left is to the same deal: it is still what is shown, so it is not opened a second time.
+        const tab3 = browserTab();
+        tab3.open(pageA);
+        tab3.advance(1000);
+        assert.strictEqual(tab3.go(pageA), 'swap');
+        tab3.advance(5000);
+        tab3.close();
+        assert.deepStrictEqual(tab3.opens(pub.id), [0, 5, 6], 'one open of A: at once, at 5 s, and 6 s when the tab closed');
     });
 
     await check('the rule itself: a merged listing, an unknown status or review state is not counted', async () => {

@@ -38,6 +38,7 @@ const { renderPage, SITE_SUMMARY, oneGraph } = require('../render/layout');
 const sharedSeo = require('openvibe-shared/seo');
 const views = require('../render/views');
 const home = require('../render/home');
+const { viewRef } = require('../render/view-ref');
 const { createTermsClient } = require('../clients/terms');
 const glossaryView = require('../render/glossary');
 const { csrfToken, checkCsrf } = require('../auth/forms');
@@ -360,6 +361,9 @@ function createPages(ctx) {
                 decision: v.decision,
                 canonical,
                 type: 'website',
+                // A counted deal page opens a view whose visible time only pagehide ends (ov-views.js): boost.js must not
+                // swap it with another page, or the time would run on behind the next one (view-ref.js).
+                boostScope: viewRef(r),
                 jsonLd: oneGraph([publication.offerJsonLd(v), seo.structuredData.breadcrumbs([{ name: 'Deals', url: publication.abs('/') }, ...(v.store ? [{ name: v.store.name || v.store.domain, url: publication.abs(publication.storePath(v.store)) }] : []), { name: r.title, url: canonical }])]),
                 body: views.offerPage({
                     v, dto: publication.offerDto(v), viewer, csrf: person ? csrfToken(config, viewer) : '', myVote: person ? await votes.mine(viewer.subject, r) : 0,

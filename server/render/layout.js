@@ -76,7 +76,8 @@ function pageTitle(raw) {
 /**
  * o: title, description, decision (required), canonical, type ('website'|'article'), image,
  *    jsonLd [], feeds [{ type, href, title }], body (HTML), viewer, config, prev, next, bodyClass,
- *    summary (one-line AI summary → ai-summary meta + WebPage JSON-LD), facts, updated, url
+ *    summary (one-line AI summary → ai-summary meta + WebPage JSON-LD), facts, updated, url,
+ *    boostScope (a page that boost.js must not swap with any other: its marker names the scope as well as the release)
  */
 function renderPage(o) {
     if (!o.decision) throw new TypeError('renderPage needs the gate decision');
@@ -133,7 +134,9 @@ function renderPage(o) {
         home: '/',
         css: asset('css/deals.css'),
         styles: o.styles,   // openvibe-shared stylesheet names (the home page's showcase.css)
-        release: RELEASE,
+        // boost.js swaps a page only for one with the same marker: a scoped page (a deal page timing its open) is left
+        // and reached by a real page load, so what it started ends on pagehide.
+        release: o.boostScope ? `${RELEASE}~${o.boostScope}` : RELEASE,
         account,
         body: o.body,
         // The shipped list is a part a reader rarely needs: a fold on a phone, the section it was where there is room.
