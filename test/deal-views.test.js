@@ -73,6 +73,38 @@ const marker = (html) => /<meta name="ov-boost" content="([^"]*)">/.exec(html)[1
         assert.doesNotMatch(mainTag((await t.get('/')).text), /data-ov-view-open/);
     });
 
+    await check('comparison rows carry each public offer\'s canonical ref and one count place, never a heading or unreviewed offer', async () => {
+        const productName = 'Fixture comparison kettle';
+        const first = await t.submit(alice, { url: 'https://shop.example/compare-one', title: 'Fixture kettle one', price: '39.00', currency: 'USD', seller: 'Corner Shop', product_name: productName });
+        const second = await t.submit(alice, { url: 'https://other.example/compare-two', title: 'Fixture kettle two', price: '29.00', currency: 'USD', seller: 'Other Shop', product_name: productName });
+        const unreviewed = await t.submit(alice, { url: 'https://third.example/compare-three', title: 'Fixture kettle three', price: '19.00', currency: 'USD', seller: 'Third Shop', product_name: productName });
+        assert.strictEqual(second.product_id, first.product_id);
+        assert.strictEqual(unreviewed.product_id, first.product_id);
+        await db.prepare("UPDATE deal_offers SET status = 'expired', expired_at = ? WHERE id = ?").run(t.clock.now(), second.id);
+        await db.prepare("UPDATE deal_offers SET review_state = 'pending' WHERE id = ?").run(unreviewed.id);
+        const product = await t.ctx.catalog.product(first.product_id);
+        const r = await t.get(`/p/${product.slug}`);
+        assert.strictEqual(r.status, 200);
+        const table = /<table class="compare"[^>]*>[\s\S]*?<\/table>/.exec(r.text)?.[0];
+        assert.ok(table, 'the rendered comparison');
+        const heading = /<thead[^>]*>[\s\S]*?<\/thead>/.exec(table)[0];
+        assert.doesNotMatch(heading, /data-ov-view/);
+        assert.match(heading, />Views<\/th>/);
+        const rows = [...table.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/g)].map(m => m[0]);
+        for (const offer of [first, second]) {
+            const row = rows.find(x => x.includes(`>${offer.title}</a>`));
+            assert.ok(row, offer.title);
+            assert.ok(row.slice(0, row.indexOf('>')).includes(` data-ov-view="deals:offer:${offer.id}"`), row);
+            assert.strictEqual((row.match(/data-ov-view-count/g) || []).length, 1);
+            assert.match(row, /<td[^>]*class="compare-views"[^>]*><span class="dl-views"><span data-ov-view-count><\/span><\/span><\/td>/);
+            assert.doesNotMatch(row, /data-ov-views=/);
+        }
+        const excluded = rows.find(x => x.includes(`>${unreviewed.title}</a>`));
+        assert.ok(excluded, 'unreviewed row still displays without tracking');
+        assert.doesNotMatch(excluded, /data-ov-view/);
+        assert.doesNotMatch(mainTag(r.text), /data-ov-view-open/, 'a product is not one offer');
+    });
+
     await check('an expired deal is still public: its page and cards keep the ref', async () => {
         const old = await t.submit(alice, { url: 'https://shop.example/toaster', title: 'Two-slot toaster', price: '19.00', currency: 'USD' });
         await db.prepare("UPDATE deal_offers SET status = 'expired', expired_at = ? WHERE id = ?").run(t.clock.now(), old.id);
