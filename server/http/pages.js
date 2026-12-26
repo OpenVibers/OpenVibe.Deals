@@ -38,6 +38,7 @@ const { renderPage, SITE_SUMMARY, oneGraph } = require('../render/layout');
 const sharedSeo = require('openvibe-shared/seo');
 const views = require('../render/views');
 const home = require('../render/home');
+const { viewRef } = require('../render/view-ref');
 const { createTermsClient } = require('../clients/terms');
 const glossaryView = require('../render/glossary');
 const { csrfToken, checkCsrf } = require('../auth/forms');
@@ -360,6 +361,9 @@ function createPages(ctx) {
                 decision: v.decision,
                 canonical,
                 type: 'website',
+                // The deal this page shows, on its <main> (data-ov-view-open): Shared's ov-views.js opens it once and stops
+                // it when the page is left, a boost swap included. Nothing for a deal that is not counted (view-ref.js).
+                viewOpen: viewRef(r),
                 jsonLd: oneGraph([publication.offerJsonLd(v), seo.structuredData.breadcrumbs([{ name: 'Deals', url: publication.abs('/') }, ...(v.store ? [{ name: v.store.name || v.store.domain, url: publication.abs(publication.storePath(v.store)) }] : []), { name: r.title, url: canonical }])]),
                 body: views.offerPage({
                     v, dto: publication.offerDto(v), viewer, csrf: person ? csrfToken(config, viewer) : '', myVote: person ? await votes.mine(viewer.subject, r) : 0,
