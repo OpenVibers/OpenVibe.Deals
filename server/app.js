@@ -293,6 +293,29 @@ async function createApp(opts = {}) {
         if (timer.unref) timer.unref();
         app.locals.sharingTimer = timer;
     }
+    // ── The site's own feed list (openvibe-shared/feed-source; plan §10c feed coverage v2): Network's one
+    // reader polls GET /api/v1/feed/public on every open site. The list is the newest active canonical
+    // offers, under the same rules as GET /offers?sort=new (listings.newest: active, unmerged — disabled
+    // offers never appear). Mounted before the API router, which answers its own errors for paths it
+    // does not know.
+    {
+        const { createFeedSource, FEED_PATH } = require('openvibe-shared/feed-source');
+        app.get(FEED_PATH, createFeedSource({
+            site: 'deals', siteName: 'Deals', origin: 'https://openvibe.deals',
+            list: async ({ limit }) => {
+                const rows = await listings.newest(limit, 0);
+                const views = await publication.offerViews(rows);
+                return views.map((v) => {
+                    const dto = publication.offerDto(v);
+                    return {
+                        id: dto.slug, type: 'deal', kind: 'deal',
+                        title: dto.title, text: dto.description || undefined,
+                        url: dto.url, picture: dto.feed.media?.thumb || undefined, at: dto.created_at,
+                    };
+                });
+            },
+        }));
+    }
     app.use('/api/v1', rateLimit({ windowMs: 60_000, max: 240, standardHeaders: true, legacyHeaders: false }), createApi(ctx));
 
     // ── Discovery, public pages ─────────────────────────────
