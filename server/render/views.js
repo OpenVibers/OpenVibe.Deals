@@ -415,20 +415,22 @@ ${r.title ? html`<section class="dl-related" data-ov-related data-q="${r.title}"
 
 function productPage({ pv, urls }) {
     const p = pv.product;
-    const rows = pv.offers.map((v) => html`<tr>
-<td><a href="${urls.offerPath(v.root)}">${v.root.title}</a> ${statusBadge(v.root)}${attributionLine(v.attribution)}</td>
-<td>${v.root.seller || (v.store ? v.store.name || v.store.domain : 'not stated')}</td>
-<td data-price="${v.latest && v.latest.price != null ? v.latest.price : ''}">${priceText(v.latest)}${v.latest && shippingText(v.latest) ? html` <span class="meta">${shippingText(v.latest)}</span>` : ''}</td>
-<td>${v.latest ? timeEl(v.latest.observed_at) : html`<span class="meta">never observed</span>`}</td>
-<td>${freshnessBadge(v.freshness, v.now)}</td>
+    // The same public-offer rule and one ref as the cards. Shared fills the count, eye and its spoken views label.
+    const rows = pv.offers.map((v) => html`<tr role="row"${viewAttr(v.root)}>
+<td class="compare-offer" role="cell"><a href="${urls.offerPath(v.root)}">${v.root.title}</a> ${statusBadge(v.root)}${attributionLine(v.attribution)}</td>
+<td class="compare-store" role="cell"><span class="compare-label" aria-hidden="true">Store</span>${v.root.seller || (v.store ? v.store.name || v.store.domain : 'not stated')}</td>
+<td class="compare-views" role="cell">${viewCount(v.root, { sep: '' })}</td>
+<td class="compare-price" role="cell" data-price="${v.latest && v.latest.price != null ? v.latest.price : ''}"><span class="compare-label" aria-hidden="true">Latest price</span>${priceText(v.latest)}${v.latest && shippingText(v.latest) ? html` <span class="meta">${shippingText(v.latest)}</span>` : ''}</td>
+<td class="compare-observed" role="cell"><span class="compare-label" aria-hidden="true">Observed</span>${v.latest ? timeEl(v.latest.observed_at) : html`<span class="meta">never observed</span>`}</td>
+<td class="compare-freshness" role="cell">${freshnessBadge(v.freshness, v.now)}</td>
 </tr>`);
     return html`${raw(breadcrumbsHtml([{ name: 'Deals', url: '/' }, { name: p.name }]))}
 <h1>${p.name}</h1>
 ${p.brand ? html`<p class="lede">${p.brand}</p>` : ''}
 ${p.description ? html`<p>${p.description}</p>` : ''}
 <h2>Price comparison</h2>
-${pv.offers.length ? html`<table class="compare"><caption>Each price is the latest observation of that offer, with its time. Fresh prices with a stated amount come first; stale, unknown and expired ones follow and are never ranked as if they were current.</caption>
-<thead><tr><th scope="col">Offer</th><th scope="col">Store</th><th scope="col">Latest price</th><th scope="col">Observed</th><th scope="col">Freshness</th></tr></thead><tbody>${rows}</tbody></table>` : html`<p class="empty">No offers for this product yet.</p>`}
+${pv.offers.length ? html`<table class="compare" role="table"><caption>Each price is the latest observation of that offer, with its time. Fresh prices with a stated amount come first; stale, unknown and expired ones follow and are never ranked as if they were current.</caption>
+<thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader" class="compare-offer">Offer</th><th scope="col" role="columnheader" class="compare-store">Store</th><th scope="col" role="columnheader" class="compare-views" aria-label="Times seen">Views</th><th scope="col" role="columnheader" class="compare-price">Latest price</th><th scope="col" role="columnheader" class="compare-observed">Observed</th><th scope="col" role="columnheader" class="compare-freshness">Freshness</th></tr></thead><tbody role="rowgroup">${rows}</tbody></table>` : html`<p class="empty">No offers for this product yet.</p>`}
 ${pv.aliases.length ? html`<h2>Also known as</h2><ul class="aliases">${pv.aliases.map((a) => html`<li>${a.kind}: <code>${a.value}</code></li>`)}</ul>` : ''}
 <p class="meta"><a href="${urls.productPath(p)}.json">This product as JSON</a></p>`;
 }
