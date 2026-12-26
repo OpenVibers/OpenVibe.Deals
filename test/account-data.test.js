@@ -41,7 +41,7 @@ const envelope = (id, type, payload) => ({ event: { event_id: id, event_type: ty
         try {
             const missing = await uncovered(d.db, {
                 // deal_watches (with its watch_notifications) is exported and erased by extraExport/extraErase.
-                tables: [...TABLES, 'deal_watches'],
+                tables: [...TABLES, { table: 'deal_watches', handles: ['subject'] }],
                 exempt: {"config_snapshots":"D11 owner settings: created_by/activated_by is the acting administrator (usr_...) for the config audit trail; the values are network configuration, not the person's account data, and are kept for rollback/history","account_data_events":"the ledger of requests itself: which export and deletion Deals applied","deal_index_revisions":"owner is the search-index document's owner (type/id), not a person; the row holds a revision and hash","share_members":"the SDK's own sharing model: subject is an added person, erased with the watch by extraErase","share_access_requests":"the SDK's own sharing model: subject is the person who asked, erased by extraErase","deals_share_defaults":"a person's own default for new watches, erased by extraErase"},
             });
             assert.deepStrictEqual(missing, [], `a table with a person column is neither covered nor exempted: ${missing.join(', ')}`);
