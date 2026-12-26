@@ -361,9 +361,9 @@ function createPages(ctx) {
                 decision: v.decision,
                 canonical,
                 type: 'website',
-                // A counted deal page opens a view whose visible time only pagehide ends (ov-views.js): boost.js must not
-                // swap it with another page, or the time would run on behind the next one (view-ref.js).
-                boostScope: viewRef(r),
+                // The deal this page shows, on its <main> (data-ov-view-open): Shared's ov-views.js opens it once and stops
+                // it when the page is left, a boost swap included. Nothing for a deal that is not counted (view-ref.js).
+                viewOpen: viewRef(r),
                 jsonLd: oneGraph([publication.offerJsonLd(v), seo.structuredData.breadcrumbs([{ name: 'Deals', url: publication.abs('/') }, ...(v.store ? [{ name: v.store.name || v.store.domain, url: publication.abs(publication.storePath(v.store)) }] : []), { name: r.title, url: canonical }])]),
                 body: views.offerPage({
                     v, dto: publication.offerDto(v), viewer, csrf: person ? csrfToken(config, viewer) : '', myVote: person ? await votes.mine(viewer.subject, r) : 0,

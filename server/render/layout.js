@@ -77,7 +77,7 @@ function pageTitle(raw) {
  * o: title, description, decision (required), canonical, type ('website'|'article'), image,
  *    jsonLd [], feeds [{ type, href, title }], body (HTML), viewer, config, prev, next, bodyClass,
  *    summary (one-line AI summary → ai-summary meta + WebPage JSON-LD), facts, updated, url,
- *    boostScope (a page that boost.js must not swap with any other: its marker names the scope as well as the release)
+ *    viewOpen ("service:kind:id" of the one public item the page shows: data-ov-view-open on its <main>, openvibe-shared 4.532.0+)
  */
 function renderPage(o) {
     if (!o.decision) throw new TypeError('renderPage needs the gate decision');
@@ -107,7 +107,7 @@ function renderPage(o) {
     const agentHead = o.agent && o.canonical
         ? require('openvibe-shared/agent-layer').linkHeaderTags(o.canonical, `${o.config.baseUrl.replace(/\/+$/, '')}/llms.txt`).head
         : '';
-    return layout.renderDocument({
+    return withViewOpen(layout.renderDocument({
         // The head names the page's own Markdown twin, and carries the rules that show the picked pane of a pick
         // block (there is one per pane, written for the page).
         head: [o.feedLinks, o.head, agentHead, o.path === '/' ? '' : `<link rel="stylesheet" href="${asset('css/deal-cards.css')}">`, ...(o.inlineStyles || []).map((css) => `<style>${css}</style>`), signedIn ? '' : `<script src="${asset('js/passkey-signin.js')}" defer></script>`].filter(Boolean).join('\n'),
@@ -134,9 +134,7 @@ function renderPage(o) {
         home: '/',
         css: asset('css/deals.css'),
         styles: o.styles,   // openvibe-shared stylesheet names (the home page's showcase.css)
-        // boost.js swaps a page only for one with the same marker: a scoped page (a deal page timing its open) is left
-        // and reached by a real page load, so what it started ends on pagehide.
-        release: o.boostScope ? `${RELEASE}~${o.boostScope}` : RELEASE,
+        release: RELEASE,
         account,
         body: o.body,
         // The shipped list is a part a reader rarely needs: a fold on a phone, the section it was where there is room.
@@ -146,7 +144,22 @@ function renderPage(o) {
             html: frame.shipped({ service: 'deals', title: `Recently shipped on ${SITE_NAME}` }),
         }) : '',
         bodyClass: o.bodyClass,
-    });
+    }), o.viewOpen);
+}
+
+/**
+ * The page's <main> says which public item it shows: data-ov-view-open="service:kind:id" (the owner, 12-25; openvibe-shared
+ * 4.532.0+ opens it once, also after a boost swap, and stops it when the page is left). The publishing layout writes the
+ * <main> tag and takes no attributes for it, so the first <main> of the body gets it here; everything before it is the
+ * head and the frame, where page text is escaped. A ref that is not service:kind:id is not written.
+ */
+function withViewOpen(doc, ref) {
+    if (typeof ref !== 'string' || !/^[a-z][a-z0-9-]*:[a-z][a-z0-9_-]*:[A-Za-z0-9_.-]+$/.test(ref)) return doc;
+    const body = doc.search(/<body\b/i);
+    const at = body < 0 ? -1 : doc.indexOf('<main ', body);
+    const end = at < 0 ? -1 : doc.indexOf('>', at);
+    if (end < 0) return doc;
+    return `${doc.slice(0, end)} data-ov-view-open="${ref}"${doc.slice(end)}`;
 }
 
 module.exports = { renderPage, asset, assetVersion, setRelease, SITE_NAME, SITE_SUMMARY, NETWORK_URL, oneGraph };

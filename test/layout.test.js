@@ -38,7 +38,7 @@ const split = (html) => ({ head: html.slice(0, html.indexOf('</head>')), body: h
         assert.ok(body.includes('<div id="navbar-mount">'), 'the navbar mount');
         assert.ok(body.includes('<nav class="openvibe-navbar" aria-label="Site"'), 'the server-rendered navigation');
         assert.ok(body.includes('href="/watches"'), 'the site links in the server-rendered navigation');
-        assert.ok(body.includes('<main id="main" class="page">'), 'the swappable <main>');
+        assert.ok(body.includes(`<main id="main" class="page" data-ov-view-open="deals:offer:${deal.id}">`), 'the swappable <main>, naming the public deal it shows');
         assert.ok(body.includes('id="ov-footer"'), 'the server-rendered footer');
         assert.ok(body.includes('OpenVibeFooter.init(window.__OV_PAGE.footer)'), 'the footer is initialised');
         assert.ok(body.includes('"loginUrl":"/auth/login?next={path}"'), 'the navbar sign-in returns to the current page');

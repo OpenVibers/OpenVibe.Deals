@@ -21,7 +21,7 @@ const { AVAILABILITY_LABEL, CONDITIONS, AVAILABILITY } = require('../domain/valu
 const { savingOf } = require('../domain/price-trend');
 const { remindLink } = require('./remind');
 const { respace } = require('../domain/respace');
-const { viewAttr, viewCount, viewOpen } = require('./view-ref');
+const { viewAttr, viewCount } = require('./view-ref');
 
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -410,7 +410,6 @@ ${(mergedComments || []).map((mc) => html`<h3>Discussion from the merged listing
 </section>
 ${r.title ? html`<section class="dl-related" data-ov-related data-q="${r.title}" data-site="openvibe.deals" data-limit="6"></section>` : ''}
 <p class="meta"><a href="${urls.offerPath(r)}.json">This deal as JSON</a> · indexability: ${dto.indexability.robots}${dto.indexability.reasons.length ? ` (${dto.indexability.reasons.map((x) => x.code).join(', ')})` : ''}${sourceLinks || ''}</p>
-${viewOpen(r, ovServe.url('ov-views.js'))}
 </article>`;
 }
 
