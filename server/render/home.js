@@ -19,6 +19,7 @@ const { ago, when, priceText } = require('./views');
 const { remindLink } = require('./remind');
 const { campaignCard } = require('../http/crowdfunding');
 const { pickBlock, foldBlock } = require('./short');
+const { viewAttr, viewCount } = require('./view-ref');
 
 const count = (n) => Number(n).toLocaleString('en-US');
 const safeHref = (u) => (typeof u === 'string' && /^https?:\/\//i.test(u) ? u : null);
@@ -63,11 +64,11 @@ function card(v, urls, { ends = false } = {}) {
     // "Remind me" for the moment the deal ends (plan L48 R3): a quiet link in the card's own line, only when the end
     // is stated and still ahead.
     const remind = remindLink(r, { now: v.now, shop: v.store ? (v.store.name || v.store.domain) : '', url: urls.abs ? urls.abs(urls.offerPath(r)) : '' });
-    return html`<li class="hm-card">
+    return html`<li class="hm-card"${viewAttr(r)}>
 <h3><a href="${urls.offerPath(r)}">${r.title}</a></h3>
-<p class="hm-price">${price} ${seenBadge(v)}</p>
+<p class="hm-price">${price} ${seenBadge(v)}${where || via ? '' : viewCount(r, { sep: '' })}</p>
 ${ends && r.expires_at ? html`<p class="hm-ends">Ends <time datetime="${new Date(r.expires_at).toISOString()}" title="${when(r.expires_at)}">${until(r.expires_at, v.now)}</time> <span class="meta">(as the source states it)</span>${remind ? raw(remind) : ''}</p>` : ''}
-${where || via ? html`<p class="meta hm-where">${where}${where && via ? ' · ' : ''}${via}</p>` : ''}
+${where || via ? html`<p class="meta hm-where">${where}${where && via ? ' · ' : ''}${via}${viewCount(r)}</p>` : ''}
 </li>`;
 }
 
