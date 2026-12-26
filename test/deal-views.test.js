@@ -103,6 +103,11 @@ const marker = (html) => /<meta name="ov-boost" content="([^"]*)">/.exec(html)[1
         assert.ok(excluded, 'unreviewed row still displays without tracking');
         assert.doesNotMatch(excluded, /data-ov-view/);
         assert.doesNotMatch(mainTag(r.text), /data-ov-view-open/, 'a product is not one offer');
+        // The comparison's layout comes with the product page (deal-cards.css), not with the home's budgeted deals.css.
+        assert.match(r.text, /<link rel="stylesheet" href="[^"]*css\/deal-cards\.css[^"]*">/);
+        const cssOf = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', 'css', f), 'utf8');
+        assert.ok(cssOf('deal-cards.css').includes('table.compare tbody tr { display: grid;'));
+        assert.ok(!cssOf('deals.css').includes('.compare-views'), 'the home page does not carry the comparison rules');
     });
 
     await check('an expired deal is still public: its page and cards keep the ref', async () => {

@@ -11,7 +11,9 @@ let h;
 try { h = require('openvibe-shared/browser-harness'); } catch { h = null; }
 if (process.env.OV_SKIP_BROWSER === '1' || !h || !h.findChrome()) { console.log('comparison-views-chrome: skipped (no Chrome)'); process.exit(0); }
 
-const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'deals.css'), 'utf8');
+// Both stylesheets, in the order the product page loads them (server/render/layout.js): the comparison's rules sit in
+// deal-cards.css, which every page but the home loads after deals.css, so the home's size budget does not carry them.
+const css = ['deals.css', 'deal-cards.css'].map(f => fs.readFileSync(path.join(__dirname, '..', 'public', 'css', f), 'utf8')).join('\n');
 const shared = path.dirname(require.resolve('openvibe-shared/package.json'));
 const now = Date.parse('2026-12-26T12:00:00Z');
 const offer = (id, title, seller, review_state = 'not_required') => ({

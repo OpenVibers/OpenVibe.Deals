@@ -81,34 +81,6 @@ form.inline button { margin: 0 0 0 8px; padding: 2px 10px; font-size: .85rem; }
 table.obs, table.compare { width: 100%; border-collapse: collapse; font-size: .92rem; display: block; overflow-x: auto; }
 table.obs th, table.obs td, table.compare th, table.compare td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border, #1f2d47); vertical-align: top; }
 table.obs caption, table.compare caption { text-align: left; color: var(--text-muted, #7386a3); font-size: .85rem; padding: 4px 0; }
-/* A comparison remains a table to assistive tech. At phone widths its row reflows, with the one count below the
-   store; on wider pages the count has a quiet column of its own. Long titles, prices and dates can wrap. */
-table.compare { display: table; table-layout: fixed; overflow-wrap: anywhere; }
-table.compare .compare-offer { width: 23%; }
-table.compare .compare-store { width: 15%; }
-table.compare .compare-views { width: 14%; color: var(--text-secondary, #96a7c2); font-size: .82rem; font-variant-numeric: tabular-nums; }
-table.compare .compare-price { width: 16%; }
-table.compare .compare-observed { width: 17%; }
-table.compare .compare-freshness { width: 15%; }
-.compare-views .dl-views { white-space: nowrap; }
-.compare-label { display: none; }
-@media (max-width: 699px) {
-    table.compare, table.compare caption, table.compare tbody { display: block; width: 100%; }
-    /* Keep the column headings available to screen readers while repeating their visual labels on each compact row. */
-    table.compare thead { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-    table.compare tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-        grid-template-areas: "offer offer" "store price" "views observed" "fresh fresh";
-        gap: 0 8px; padding: 8px 0; border-bottom: 1px solid var(--border, #1f2d47); }
-    table.compare td { width: auto; min-width: 0; padding: 4px 8px; border-bottom: 0; }
-    table.compare .compare-offer { grid-area: offer; width: auto; }
-    table.compare .compare-store { grid-area: store; width: auto; }
-    table.compare .compare-views { grid-area: views; width: auto; }
-    table.compare .compare-price { grid-area: price; width: auto; }
-    table.compare .compare-observed { grid-area: observed; width: auto; }
-    table.compare .compare-freshness { grid-area: fresh; width: auto; }
-    .compare-label { display: block; font-size: .78rem; color: var(--text-secondary, #96a7c2); }
-}
-
 /* The price over time (views.js priceChart): tiles, then a step line with the high and low on the left. */
 .pc { margin: 8px 0 18px; }
 .pc-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin: 0 0 12px; }
