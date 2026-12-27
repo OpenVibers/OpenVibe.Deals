@@ -79,7 +79,7 @@ gauges to `telemetry_samples` every minute and on stop, and deletes rows older t
 | `GET /mod` | moderators: open flags (incl. vote rings), text waiting for review, possible duplicates; `POST /mod/offers/:slug/(merge\|unmerge\|disable\|enable\|review\|expire)`, `POST /mod/flags/:id/(resolve\|dismiss)` |
 | `GET /feed.xml`, `/atom.xml`, `/feed.json` | newest active deals, with "as of" times and stable ids `deals:offer:<id>` |
 | `GET /robots.txt`, `/llms.txt`, `/sitemap.xml`, `/sitemap-pages.xml`, `/sitemap-<n>.xml` | discovery (below): the index names `sitemap-pages.xml` (the front page and every list — hot, new, ending, picks, each category and shop, crowdfunding — while it has deals) and one `/sitemap-<n>.xml` child per 10,000 catalog URLs (offers, then products, always in that order); a child number past the last is 404 |
-| `GET /api/health`, `/api/ready`, `/release.json`, `/metrics` | operations (`/metrics` loopback only; nginx never proxies it) |
+| `GET /api/health`, `/api/ready` (also `/readyz`), `/release.json`, `/metrics` | operations (`/metrics` loopback only; nginx never proxies it) |
 | `/auth/*` | Network SSO (the same session layer as Community/Blog) |
 
 Sitemap entries carry lastmod from each offer or product page's latest recorded change.
@@ -508,3 +508,42 @@ Part of the [OpenVibe network](https://openvibe.network). Built in the open by [
 - openvibe-shared: v4.537.0
 - openvibe-publishing: v1.18.0
 <!-- versions:end -->
+
+
+### Latest observation projection
+
+The under-price list still uses each active, unmerged offer's own newest observation
+(`observed_at DESC, seq DESC`), price/currency/freshness filters and
+`created_at DESC, seq DESC` ordering. It does not switch to the merged group's
+display-variant policy. Source refresh still groups by `ref_id` across active,
+non-removed Sources rows and uses the maximum observed time. Only the read path changes.
+
+Migrations 0017–0021 add indexes concurrently and expand the parent rows without
+a table-wide update under DDL locks. Existing parents start pending; new empty
+parents and observation mutations (including N-1, corrections, moves, deletions)
+keep their projection correct in the same transaction. Each worker tick fills
+up to 20 batches of 500 parents per kind, committing each separately, skipping
+locked rows and yielding after about five seconds. The original query is used
+until the relevant pending index is empty; an empty observation history is a
+completed null projection, not a missing fill. Merges/unmerges change visibility,
+not ownership of historical observations.
+
+Once a day a rotating sample of up to 100 completed offers and sources is compared
+to the original observation lookup; a discrepancy is logged and shown in the
+optional `latest_prices` check on `/api/ready` and `/readyz`. This is a drift check,
+not a change to a recorded price. The old query remains an independent oracle.
+
+Synthetic regression and upgrade benchmark:
+```sh
+npm test -- --strict latest-price import merge pages read-batch worker-reindex worker-stop list-price
+node scripts/bench-latest-price.js 100000
+```
+The benchmark is a disposable disk-backed embedded PostgreSQL (PGlite) database,
+not production. It seeds the previous schema, measures expansion and separate
+bounded fill, compares old/new lists and prints the actual EXPLAIN plan. PGlite
+has one connection; its elapsed times do not establish production lock contention.
+Measured on 100,000 old offers, sources and observations each: 717 ms total for
+migration 0017–0021 (20 ms for the column/trigger expand itself); 20.915 s for
+the separate fill and verification, 100 pairs of 1,000-row batches, slowest pair
+591 ms. EXPLAIN used `deal_offers_latest_price_list` with all four filter keys,
+no observation lookup, retaining the exact created-time/sequence sort.

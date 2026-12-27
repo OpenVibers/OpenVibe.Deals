@@ -15,6 +15,7 @@
  *   under    active offers whose latest observation states a price at or below a limit in one currency
  */
 const { tokens } = require('./values');
+const { UNDER_OLD, UNDER_LATEST, PENDING_OFFERS } = require('./latest-prices');
 
 /** Search bounds: a search runs a LIKE scan per word, so a caller cannot grow the work without limit. */
 const SEARCH_QUERY_MAX = 100;   // characters kept from the raw query
@@ -114,9 +115,9 @@ function createListings({ store }) {
         upvoted: db.prepare(`SELECT o.*, o.hot_latest AS hot FROM deal_offers o
                              WHERE o.status = 'active' AND o.merged_into IS NULL AND o.hot_latest > 0 ORDER BY o.hot_latest DESC, o.created_at DESC, o.seq DESC LIMIT ?`),
         // The latest observation of each offer (the one a card shows), when it states a price in this currency at or below the limit.
-        under: db.prepare(`SELECT o.* FROM deal_offers o JOIN deal_price_observations p ON p.id = (SELECT id FROM deal_price_observations WHERE offer_id = o.id ORDER BY observed_at DESC, seq DESC LIMIT 1)
-                           WHERE o.status = 'active' AND o.merged_into IS NULL AND p.price_num IS NOT NULL AND p.price_num <= ? AND p.currency = ? AND p.observed_at > ?
-                           ORDER BY o.created_at DESC, o.seq DESC LIMIT ?`),
+        under: db.prepare(UNDER_LATEST),
+        underOld: db.prepare(UNDER_OLD),
+        pricePending: db.prepare(PENDING_OFFERS),
         seenSince: db.prepare('SELECT COUNT(*) AS n FROM deal_price_observations WHERE observed_at > ?'),
         pendingReview: db.prepare(`SELECT * FROM deal_offers WHERE review_state = 'pending' AND merged_into IS NULL AND status <> 'disabled' ORDER BY created_at DESC LIMIT ?`),
     };
@@ -166,7 +167,10 @@ function createListings({ store }) {
         picks: async (limit, offset = 0) => await q.picks.all(limit, offset),
         countPicks: async () => Number((await q.countPicks.get()).n),
         upvoted: async (limit) => await q.upvoted.all(limit),
-        under: async (max, currency, observedAfter, limit) => await q.under.all(max, currency, observedAfter, limit),
+        under: async (max, currency, observedAfter, limit) => {
+            const query = (await q.pricePending.get()).pending ? q.underOld : q.under;
+            return await query.all(max, currency, observedAfter, limit);
+        },
         seenSince: async (t) => Number((await q.seenSince.get(t)).n),
         search,
     };

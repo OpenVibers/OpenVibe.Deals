@@ -16,7 +16,7 @@
  *   deal_hotness_snapshots    server-computed hotness (formula hot@1) with every input it used
  *   deal_watches              keyword / product / price-below watches and saved searches
  *   deal_price_observations   every price / shipping / condition / availability observation with
- *                             its source and observed_at — the only place a price lives
+ *                             its source and observed_at — authoritative; offers keep a derived latest-price projection
  *   deal_flags                reports by people and system flags (vote rings) for moderators
  *
  * Companions (not charter tables):
