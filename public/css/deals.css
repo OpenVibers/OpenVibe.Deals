@@ -235,7 +235,7 @@ code { overflow-wrap: anywhere; }
   .hm-chips a { min-height: 44px; }
   .hm-search button { min-height: 44px; }
   .hm-more { position: relative; }
-  .hm-more::after { content: ''; position: absolute; left: 0; right: 0; top: -9px; bottom: -9px; }
+  .hm-more::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 44px; translate: 0 -50%; }
   .hm-card h3 a { display: inline-block; min-height: 44px; }
   .cf-campaign a { display: inline-block; min-height: 44px; }
 }
