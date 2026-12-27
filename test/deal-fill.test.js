@@ -177,15 +177,25 @@ const field = (page, name) => ([...page.matchAll(new RegExp(`name="${name}"[^>]*
             const gate = new Promise((r) => { release = r; });
             find.plan = async (input) => { await gate; return plan(input); };
             find.calls.length = 0;
+            // Find is held until all three requests are inside fill(), where a request joins one already running: a
+            // slow runner can bring alice's second click there after Find was called for the first.
+            const { fill } = t.ctx.dealFill;
+            let entered = 0;
+            let allIn;
+            const inside = new Promise((r) => { allIn = r; });
+            // A request answered before it got there counts too: the asserts below say what went wrong, nothing hangs.
+            const arrived = () => { if (++entered === 3) allIn(); };
+            t.ctx.dealFill.fill = (...args) => { const p = fill(...args); arrived(); return p; };
             try {
                 const form = { url: 'https://www.timberland.co.jp/sonic' };
                 const runs = [t.get('/submit/fill', { as: alice, form }), t.get('/submit/fill', { as: alice, form }), t.get('/submit/fill', { as: bob, form })];
-                for (let i = 0; i < 50 && find.calls.length < 4; i++) await new Promise((r) => setTimeout(r, 10));
+                const early = runs.map((run) => run.then((r) => { if (r.status !== 200) arrived(); return r; }));
+                await inside;
                 release();
-                const out = await Promise.all(runs);
+                const out = await Promise.all(early);
                 assert.ok(out.every((r) => r.status === 200 && field(r.text, 'price') === '39600'));
                 assert.strictEqual(find.calls.length, 4, 'alice once (two profiles), bob once');
-            } finally { find.plan = plan; }
+            } finally { find.plan = plan; t.ctx.dealFill.fill = fill; }
         });
 
         await step('a late Find ends at the timeout and its answer is dropped', async () => {
