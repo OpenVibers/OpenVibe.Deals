@@ -333,7 +333,16 @@ function comments(c) {
     return html`${list.length ? html`<ol class="comment-list">${list.map((x) => html`<li class="comment"><p class="meta">${x.display_name || 'A member'} · ${x.created_at ? timeEl(Date.parse(x.created_at)) : ''}</p><p>${x.message}</p></li>`)}</ol>` : html`<p class="empty">No comments yet.</p>`}`;
 }
 
-function offerPage({ v, dto, viewer, csrf, myVote, comments: c, mergedComments, canEdit, isMod, notice, log, flags, urls, sourceLinks }) {
+/** After a submit whose link was already posted: this is that deal, what was typed was not saved, and where a price goes now. */
+function duplicateNotice(r, { signedIn, typed }) {
+    const said = typed && typed.price ? html` (${typed.price} ${typed.currency})` : '';
+    const lead = html`This link was already posted, so this is its deal. Your title and price${said} were not saved.`;
+    if (!signedIn) return lead;
+    if (r.status === 'expired') return html`${lead} The deal has expired: a price you report below is kept in its history, but only a moderator can bring the deal back. If it is on sale again, tell them with "Report a problem".`;
+    return html`${lead} If the shop shows that price now, <a href="#report">report it below</a>.`;
+}
+
+function offerPage({ v, dto, viewer, csrf, myVote, comments: c, mergedComments, canEdit, isMod, notice, log, flags, urls, sourceLinks, observeValues }) {
     const r = v.root;
     const signedIn = viewer.kind === 'user' && viewer.subject;
     const own = Boolean(signedIn && [r, ...v.members].some((o) => o.submitted_by === viewer.subject));
@@ -348,7 +357,7 @@ function offerPage({ v, dto, viewer, csrf, myVote, comments: c, mergedComments, 
 <button name="value" value="down"${myVote === -1 ? raw(' aria-pressed="true"') : ''}>▼ Cold</button>
 ${myVote ? html`<button name="value" value="remove">Remove my vote</button>` : ''}</form>`) : html`<p class="meta"><a href="/auth/login?next=${encodeURIComponent(urls.offerPath(r))}">Sign in</a> to vote, report a price or comment.</p>`;
     return html`${raw(breadcrumbsHtml(crumbs))}
-${notice ? html`<p class="notice${notice.error ? ' error' : ''}" role="status">${notice.text}</p>` : ''}
+${notice ? html`<p class="notice${notice.error ? ' error' : ''}" role="status">${notice.duplicate ? duplicateNotice(r, { signedIn, typed: observeValues }) : notice.text}</p>` : ''}
 <article class="deal" data-offer="${r.id}">
 <h1>${r.title} ${statusBadge(r)}</h1>
 ${attributionLine(v.attribution)}
@@ -379,10 +388,10 @@ ${observationTable(v, urls)}
 <h2 id="sources">Sources</h2>
 <ul class="sources">${v.sources.map((s) => html`<li>${s.kind === 'sources_item' ? html`From ${v.store ? (v.store.name || v.store.domain) : 'a store page'}${safeHref(s.url) ? html` (<a href="${safeHref(s.url)}" rel="nofollow noopener">the original page</a>)` : ''}${s.retrieved_at ? html`, read ${timeEl(s.retrieved_at)}` : ''}<details class="meta-more"><summary>Source details</summary><p class="meta">OpenVibe.Sources item <code>${s.ref_id}</code> from <code>${s.source_key || 'a source'}</code>${s.license_note ? html` · ${s.license_note}` : ''}</p></details>` : s.kind === 'submission' ? html`Submitted by a member ${timeEl(s.created_at)}` : html`Observations reported by a member`}${s.removed_at ? html` <span class="badge expired">removed: ${s.removed_reason}</span>` : ''}${s.offer_id !== r.id ? html` <span class="meta">(merged listing)</span>` : ''}</li>`)}</ul>
 ${v.members.length ? html`<h2>Merged listings</h2><ul>${v.members.map((m) => html`<li>${m.title} <span class="meta">(<code>${m.slug}</code>, merged ${timeEl(m.merged_at)})</span></li>`)}</ul>` : ''}
-${signedIn && r.status !== 'disabled' ? html`<details class="card"><summary>Report what the deal page says now</summary>
+${signedIn && r.status !== 'disabled' ? html`<details class="card" id="report"${observeValues ? raw(' open') : ''}><summary>Report what the deal page says now</summary>
 <form method="post" action="${urls.offerPath(r)}/observe">${csrfField(csrf)}
-<label for="o-price">Price</label><input id="o-price" name="price" inputmode="decimal" placeholder="19.99">
-<label for="o-currency">Currency</label><input id="o-currency" name="currency" maxlength="3" placeholder="USD">
+<label for="o-price">Price</label><input id="o-price" name="price" inputmode="decimal" placeholder="19.99" value="${(observeValues && observeValues.price) || ''}">
+<label for="o-currency">Currency</label><input id="o-currency" name="currency" maxlength="3" placeholder="USD" value="${(observeValues && observeValues.currency) || ''}">
 <label for="o-shipping">Shipping</label><input id="o-shipping" name="shipping" inputmode="decimal">
 <label for="o-avail">Availability</label><select id="o-avail" name="availability"><option value="">not stated</option>${AVAILABILITY.map((a) => html`<option value="${a}">${AVAILABILITY_LABEL[a]}</option>`)}</select>
 <label for="o-cond">Condition</label><select id="o-cond" name="condition"><option value="">not stated</option>${CONDITIONS.map((c2) => html`<option>${c2}</option>`)}</select>

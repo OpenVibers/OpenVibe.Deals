@@ -42,7 +42,7 @@ const { viewRef } = require('../render/view-ref');
 const { createTermsClient } = require('../clients/terms');
 const glossaryView = require('../render/glossary');
 const { csrfToken, checkCsrf } = require('../auth/forms');
-const { ApiError, iso } = require('../domain/values');
+const { ApiError, iso, parseAmount, parseCurrency } = require('../domain/values');
 const { ttlCache } = require('./ttl-cache');
 
 const PER_PAGE = 25;
@@ -337,7 +337,7 @@ function createPages(ctx) {
     }
 
     /** One public offer, as the route and its Markdown twin (server/agent-pages.js) both render it. */
-    async function offerPage(offer, { viewer = { kind: 'anonymous' }, ov = null, notice = null } = {}) {
+    async function offerPage(offer, { viewer = { kind: 'anonymous' }, ov = null, notice = null, observeValues = null } = {}) {
         const v = await publication.offerView(offer);
         const r = v.root;
         if (r.status === 'disabled') return { status: 410, page: null, removed: r };
@@ -369,7 +369,7 @@ function createPages(ctx) {
                     v, dto: publication.offerDto(v), viewer, csrf: person ? csrfToken(config, viewer) : '', myVote: person ? await votes.mine(viewer.subject, r) : 0,
                     comments: c, mergedComments, canEdit: access.canEdit(viewer, r), isMod,
                     log: isMod ? await offers.moderationLog(r) : null, flags: isMod ? await Promise.all((await flags.forOffer(v.ids)).map(flags.dto)) : null, urls,
-                    notice,
+                    notice, observeValues,
                 }),
             },
         };
@@ -407,11 +407,21 @@ function createPages(ctx) {
             if (r.status === 'disabled') return sendJson(req, res, 410, { id: r.id, slug: r.slug, status: 'disabled', reason: r.disabled_reason }, v.decision, { cacheable: false });
             return sendJson(req, res, 200, { offer: publication.offerDto(v) }, v.decision);
         }
-        const notice = req.query.done ? { text: { vote: 'Your vote is recorded.', observe: 'Thanks — your observation is recorded with the time you saw it.', flag: 'Thanks — moderators will look at your report.', expire: 'Marked expired.', comment: 'Comment posted.', moderated: 'Done.' }[req.query.done] || 'Done.' } : null;
-        const out = await offerPage(f.offer, { viewer: req.viewer, ov: req.ov, notice });
+        const duplicate = req.query.duplicate ? submittedPrice(req.query) : null;
+        const notice = duplicate ? { duplicate: true }
+            : req.query.done ? { text: { vote: 'Your vote is recorded.', observe: 'Thanks — your observation is recorded with the time you saw it.', flag: 'Thanks — moderators will look at your report.', expire: 'Marked expired.', comment: 'Comment posted.', moderated: 'Done.' }[req.query.done] || 'Done.' } : null;
+        const out = await offerPage(f.offer, { viewer: req.viewer, ov: req.ov, notice, observeValues: duplicate });
         if (out.status !== 200) return messagePage(req, res, out.status, 'This deal was removed', `Moderators removed this deal${out.removed.disabled_reason ? `: ${out.removed.disabled_reason}` : ''}.`, { href: '/', label: 'Hot deals' });
-        send(req, res, 200, out.page, { cacheable: true });
+        send(req, res, 200, out.page, { cacheable: !duplicate });
     }));
+
+    /** The price a person typed with a link that was already posted: kept only when it parses as a price and a currency. */
+    function submittedPrice(input = {}) {
+        let price = null, currency = null;
+        try { price = parseAmount(typeof input.price === 'string' ? input.price : null, 'price'); } catch { price = null; }
+        try { currency = parseCurrency(typeof input.currency === 'string' ? input.currency : null); } catch { currency = null; }
+        return price && currency ? { price: price.text, currency } : {};
+    }
 
     const back = (req) => `/d/${encodeURIComponent(req.params.slug)}`;
     const ip = (req) => req.ip || null;
@@ -653,7 +663,12 @@ function createPages(ctx) {
             res.redirect(303, publication.offerPath(offer));
         } catch (err) {
             if (!(err instanceof ApiError)) throw err;
-            if (err.code === 'offer.duplicate') return res.redirect(303, `${new URL(err.extra.existing.url).pathname}?duplicate=1`);
+            // The deal already here, with what the person typed: its page says so and fills its price form with it.
+            if (err.code === 'offer.duplicate') {
+                const typed = submittedPrice(input);
+                const qs = new URLSearchParams({ duplicate: '1', ...typed }).toString();
+                return res.redirect(303, `${new URL(err.extra.existing.url).pathname}?${qs}#report`);
+            }
             // The product a fill matched stays ticked when the form comes back with an error.
             const kept = input.product_slug ? await catalog.productBySlug(input.product_slug) : null;
             send(req, res, err.status, { title: 'Submit a deal', decision: pageDecision('/submit', { indexable: false }), body: views.submitForm({ csrf: csrf(req), values: b, error: err.message, fill: fillState(), product: kept ? { slug: kept.slug, name: kept.name, url: publication.productPath(kept) } : null }) });

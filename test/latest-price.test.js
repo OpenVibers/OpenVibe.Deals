@@ -58,11 +58,15 @@ const { createLatestPrices, UNDER_LATEST, REFRESH_OLD, REFRESH_LATEST } = requir
         await matrix();
         await db.query("UPDATE deal_offer_sources SET ref_id='item1',ref_part='second' WHERE id='s2'");
         await db.query("UPDATE deal_offer_sources SET removed_at=1000 WHERE id='s10'");
-        for (const at of [1020,1600,4300,6000]) for (const limit of [5,50,100]) {
-            const args = [at,limit];
-            assert.deepEqual(await db.prepare(REFRESH_LATEST).all(...args), await db.prepare(REFRESH_OLD).all(...args),
-                'source MAX over individual sources, retaining active/removal/ref_id semantics');
-        }
+        const refreshMatrix = async (label) => {
+            for (const at of [1020,1600,4300,6000]) for (const checked of [500,1020,6000]) for (const limit of [5,50,100]) {
+                const args = [at,checked,limit];
+                assert.deepEqual(await db.prepare(REFRESH_LATEST).all(...args), await db.prepare(REFRESH_OLD).all(...args), label);
+            }
+        };
+        await refreshMatrix('source MAX over individual sources, retaining active/removal/ref_id semantics');
+        await db.query("UPDATE deal_offer_sources SET refresh_checked_at=1000 WHERE id='s1'");
+        await refreshMatrix('an item asked about recently is skipped the same way by both queries');
         await db.query("DELETE FROM deal_price_observations WHERE id='p6'");
         assert.deepEqual(await db.prepare("SELECT latest_price_id,latest_observed_at,latest_price_ready FROM deal_offers WHERE id='o6'").get(),
             { latest_price_id:null, latest_observed_at:null, latest_price_ready:true });
