@@ -14,7 +14,7 @@
  *
  * Every step is idempotent, so a tick re-run after a crash changes nothing that already happened.
  */
-function createWorker({ config, store, offers, hotness, indexing, listings, importer, campaigns = null, limits, log = console, timers = { setInterval, clearInterval, setTimeout } }) {
+function createWorker({ config, store, offers, hotness, indexing, listings, importer, campaigns = null, limits, latestPrices = null, log = console, timers = { setInterval, clearInterval, setTimeout } }) {
     let timer = null;
     let running = false;
     // stop(): no new tick starts, the one running ends at its next step, and stop() waits for it, so nothing touches
@@ -63,6 +63,8 @@ function createWorker({ config, store, offers, hotness, indexing, listings, impo
     async function runTick() {
         const summary = {};
         try {
+            if (latestPrices) summary.latest_prices = await latestPrices.tick(() => stopping);
+            if (stopping) return summary;
             summary.expired = await offers.expireDue();
             if (stopping) return summary;
             summary.snapshots = await hotness.tick({ windowDays: config.worker.hotWindowDays });

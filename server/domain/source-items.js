@@ -51,6 +51,7 @@ const {
 } = require('./values');
 const { keepsLinksVerbatim } = require('./source-policy');
 const { isDeal } = require('./price-trend');
+const { REFRESH_OLD, REFRESH_LATEST, PENDING_SOURCES } = require('./latest-prices');
 
 const CURSOR = 'sources.deals.after';
 const SIZE_SUFFIX = /^(.*?)\s*[-–—|:]\s*Size\s*:?\s*([A-Za-z0-9]+(?:\.[0-9]+)?)\s*$/i;
@@ -152,11 +153,9 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
         otherByUrl: db.prepare('SELECT id FROM deal_offers WHERE url_norm = ? AND id <> ? LIMIT 1'),
         anyByUrl: db.prepare('SELECT id FROM deal_offers WHERE url_norm = ? LIMIT 1'),
         setOfferText: db.prepare('UPDATE deal_offers SET title = ?, description = ?, updated_at = ? WHERE id = ?'),
-        refreshDue: db.prepare(`SELECT s.ref_id, MAX(o.observed_at) AS last FROM deal_offer_sources s
-                                  JOIN deal_offers f ON f.id = s.offer_id
-                                  JOIN deal_price_observations o ON o.source_id = s.id
-                                 WHERE s.kind = 'sources_item' AND s.removed_at IS NULL AND f.status = 'active'
-                                 GROUP BY s.ref_id HAVING MAX(o.observed_at) < ? ORDER BY last LIMIT ?`),
+        refreshDue: db.prepare(REFRESH_LATEST),
+        refreshDueOld: db.prepare(REFRESH_OLD),
+        sourcePricePending: db.prepare(PENDING_SOURCES),
     };
     let lastError = null;
     let lastRunAt = null;
@@ -582,7 +581,8 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
      */
     async function refresh() {
         if (!enabled()) return { skipped: 'import off' };
-        const due = await q.refreshDue.all(store.now() - config.freshnessMs / 2, config.sources.refreshBatch);
+        const dueQuery = (await q.sourcePricePending.get()).pending ? q.refreshDueOld : q.refreshDue;
+        const due = await dueQuery.all(store.now() - config.freshnessMs / 2, config.sources.refreshBatch);
         const out = { checked: 0, outcomes: {} };
         for (const { ref_id: id } of due) {
             try {

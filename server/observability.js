@@ -17,7 +17,7 @@ const { createReadiness } = require('openvibe-shared/ready');
 const { jwksClient } = require('openvibe-sdk/auth');
 const { CHARTER_TABLES } = require('./db');
 
-function createDealsReadiness({ store, jwksUrl, outbox, importer, worker, limits, valkey = null, release = null, log = console }) {
+function createDealsReadiness({ store, jwksUrl, outbox, importer, worker, limits, latestPrices = null, valkey = null, release = null, log = console }) {
     const { db } = store;
     return createReadiness({
         service: 'deals',
@@ -69,6 +69,19 @@ function createDealsReadiness({ store, jwksUrl, outbox, importer, worker, limits
                     if (!s.enabled) return 'worker off (DEALS_WORKER=off): stated expiries, hotness ticks and freshness re-indexing wait';
                     if (s.last_error) return `last tick failed: ${s.last_error}`;
                     return { ok: true, detail: { last_tick_at: s.last_tick_at } };
+                },
+            },
+            {
+                name: 'latest_prices', required: false,
+                check: () => {
+                    if (!latestPrices) return { skipped: 'latest-price check not configured' };
+                    const detail = latestPrices.status();
+                    if (detail.error) return { ok: false, error: detail.error, detail };
+                    if (detail.sample && (detail.sample.offers.mismatches || detail.sample.sources.mismatches))
+                        return { ok: false, error: 'latest-price projection disagrees with observations', detail };
+                    if (!detail.sample) return { skipped: 'daily latest-price check not yet run', detail };
+                    if (detail.offers_pending || detail.sources_pending) return { skipped: 'latest-price backfill in progress', detail };
+                    return { ok: true, detail };
                 },
             },
             {

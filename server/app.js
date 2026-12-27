@@ -97,6 +97,7 @@ async function createApp(opts = {}) {
     const flags = createFlags({ config, store, reads, limits, access, publication, logAction: offers.logAction, outbox });
     const votes = createVotes({ config, store, reads, hotness, limits, flags, people, outbox });
     const listings = createListings({ store });
+    const latestPrices = require('./domain/latest-prices').createLatestPrices({ store, log });
     const importer = createImporter({ config, store, reads, catalog, offers, indexing, sources, log });
     // Crowdfunding discovery (domain/campaigns.js): Sources' crowdfunding items through the same chassis, its own cursor.
     const campaigns = require('./domain/campaigns').createCampaigns({
@@ -112,7 +113,7 @@ async function createApp(opts = {}) {
     const auth = opts.auth || sso;
     const jwksUrl = `${config.networkInternalUrl}/api/.well-known/jwks`;
     const viewers = createViewerResolver({ auth, config, people });
-    const worker = createWorker({ config, store, offers, hotness, indexing, listings, importer, campaigns, limits, log });
+    const worker = createWorker({ config, store, offers, hotness, indexing, listings, importer, campaigns, limits, latestPrices, log });
 
     // Account export and deletion (ADR-033, domain/account-data.js), pushed to Network's internal routes with this service's
     // own client-credentials token; a test injects a stand-in through opts.accountSend.
@@ -136,7 +137,7 @@ async function createApp(opts = {}) {
     }
 
     const dealFill = createDealFill({ config, catalog, publication, find: opts.find !== undefined ? opts.find : createFind(config, { log }), timeoutMs: config.find.timeoutMs });
-    const ctx = { dealFill, config, store, settings, outbox, people, community, sources, reads, catalog, publication, indexing, hotness, watches, sharing, limits, access, offers, flags, votes, listings, importer, campaigns, auth, viewers, worker, indexnow, accountData, accountSend };
+    const ctx = { dealFill, config, store, settings, outbox, people, community, sources, reads, catalog, publication, indexing, hotness, watches, sharing, limits, access, offers, flags, votes, listings, latestPrices, importer, campaigns, auth, viewers, worker, indexnow, accountData, accountSend };
 
     const app = express();
     // GET /openapi.json (SEO-3): this service's public API as OpenAPI 3.1, generated from the contracts
@@ -219,8 +220,8 @@ async function createApp(opts = {}) {
     app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'openvibe-deals', version: VERSION }));
     // GET /release.json (ADR-016) and POST /release-metrics: open tabs' update reports into /metrics.
     release.mount(app, { registry: metrics.registry });
-    const readiness = createDealsReadiness({ store, jwksUrl, outbox, importer, worker, limits, release: release.release, valkey: ctx.valkey, log });
-    app.get('/api/ready', readiness.handler);
+    const readiness = createDealsReadiness({ store, jwksUrl, outbox, importer, worker, limits, latestPrices, release: release.release, valkey: ctx.valkey, log });
+    app.get(['/api/ready', '/readyz'], readiness.handler);
 
     // GET /<key>.txt — the IndexNow key file (only when a key is configured; it serves itself).
     if (indexnow.enabled) app.use(indexnow.keyFile);
