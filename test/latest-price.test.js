@@ -1,5 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
+const { createDb } = require('openvibe-sdk/db');
 const { testDb } = require('./helpers/db');
 const { createListings } = require('../server/domain/listings');
 const { createLatestPrices, UNDER_LATEST, REFRESH_OLD, REFRESH_LATEST } = require('../server/domain/latest-prices');
@@ -103,7 +104,12 @@ const { createLatestPrices, UNDER_LATEST, REFRESH_OLD, REFRESH_LATEST } = requir
         assert.ok((await prices.tick()).check,'next day resamples');
         await db.query("UPDATE deal_price_observations SET price_num=1 WHERE id='p1'");
         await expectLatest('p1',1,'USD',1001);
-        await db.query('ANALYZE deal_offers');
+        // On PostgreSQL the test's handle is the DML-only runtime role, for which ANALYZE is skipped with a
+        // warning; the schema owner (as autovacuum in production) gathers the statistics the planner uses.
+        if (t.directUrl) {
+            const owner = createDb({ url: t.directUrl, service: 'deals-test-analyze', max: 1 });
+            try { await owner.query('ANALYZE deal_offers'); } finally { await owner.close(); }
+        } else await db.query('ANALYZE deal_offers');
         const plan = (await db.prepare('EXPLAIN '+UNDER_LATEST).all(1,'EUR',1020,100)).map(r=>r['QUERY PLAN']).join('\n');
         assert.match(plan,/deal_offers_latest_price_list/,plan);
         assert.doesNotMatch(plan,/deal_price_observations|SubPlan/,plan);
