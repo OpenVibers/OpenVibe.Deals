@@ -137,7 +137,7 @@ async function createApp(opts = {}) {
     }
 
     const dealFill = createDealFill({ config, catalog, publication, find: opts.find !== undefined ? opts.find : createFind(config, { log }), timeoutMs: config.find.timeoutMs });
-    const ctx = { dealFill, config, store, settings, outbox, people, community, sources, reads, catalog, publication, indexing, hotness, watches, sharing, limits, access, offers, flags, votes, listings, latestPrices, importer, campaigns, auth, viewers, worker, indexnow, accountData, accountSend };
+    const ctx = { dealFill, config, log, store, settings, outbox, people, community, sources, reads, catalog, publication, indexing, hotness, watches, sharing, limits, access, offers, flags, votes, listings, latestPrices, importer, campaigns, auth, viewers, worker, indexnow, accountData, accountSend };
 
     const app = express();
     // GET /openapi.json (SEO-3): this service's public API as OpenAPI 3.1, generated from the contracts

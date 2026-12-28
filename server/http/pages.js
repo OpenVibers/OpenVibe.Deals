@@ -667,10 +667,19 @@ function createPages(ctx) {
         kind: ['keyword', 'price_below', 'product', 'search'].includes(String(q.kind)) ? String(q.kind) : 'keyword',
         query: typeof q.query === 'string' ? q.query.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 200).replace(/[\uD800-\uDBFF]$/, '') : '',
     });
-    async function watchesPage(req, res, status = 200, { error, notice } = {}) {
+    /** What a person typed into the Add form, kept when it comes back with an error: plain text, bounded. */
+    const postedWatch = (b = {}) => {
+        const text = (v, max) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, '').trim().slice(0, max).replace(/[\uD800-\uDBFF]$/, '') : '');
+        return { ...watchValues(b), product: text(b.product, 200), max_price: text(b.max_price, 20), currency: text(b.currency, 3) };
+    };
+    async function watchesPage(req, res, status = 200, { error, notice, values } = {}) {
         const list = await Promise.all((await watches.list(req.viewer.subject)).map(watches.dto));
-        const defaultAudience = ctx.sharing ? await ctx.sharing.defaultOf(req.viewer.subject).catch(() => 'private') : 'private';
-        send(req, res, status, { title: 'Watches', decision: pageDecision('/watches', { indexable: false }), head: SHARE_HEAD, body: views.watchesPage({ csrf: csrf(req), watches: list, error, notice, urls, values: watchValues(req.query), defaultAudience }) });
+        // A default that cannot be read is not known: null, never "Only me" (the page says it is not known right now).
+        const defaultAudience = ctx.sharing ? await ctx.sharing.defaultOf(req.viewer.subject).catch((err) => {
+            ctx.log.warn('[Deals] the watch default could not be read:', err.message);
+            return null;
+        }) : 'private';
+        send(req, res, status, { title: 'Watches', decision: pageDecision('/watches', { indexable: false }), head: SHARE_HEAD, body: views.watchesPage({ csrf: csrf(req), watches: list, error, notice, urls, values: values || watchValues(req.query), defaultAudience }) });
     }
 
     router.get('/mine', wrap(async (req, res) => {
@@ -702,8 +711,12 @@ function createPages(ctx) {
         if (!formGuard(req, res, '/watches')) return;
         if (ctx.sharing) {
             const audience = ['private', 'people', 'link', 'public'].includes(req.body.audience) ? req.body.audience : 'private';
-            await ctx.sharing.setDefault(req.viewer.subject, audience, { applyAll: String(req.body.apply_all || '') === '1' })
-                .catch((err) => ctx.log.warn('[Deals] the watch default was not saved:', err.message));
+            try {
+                await ctx.sharing.setDefault(req.viewer.subject, audience, { applyAll: String(req.body.apply_all || '') === '1' });
+            } catch (err) {
+                ctx.log.warn('[Deals] the watch default was not saved:', err.message);
+                return await watchesPage(req, res, 500, { error: 'Your setting was not saved, and your watches were not changed. Try again.' });
+            }
         }
         res.redirect(303, '/watches');
     }));
@@ -739,7 +752,7 @@ function createPages(ctx) {
             res.redirect(303, '/watches');
         } catch (err) {
             if (!(err instanceof ApiError)) throw err;
-            await watchesPage(req, res, err.status, { error: err.message });
+            await watchesPage(req, res, err.status, { error: err.message, values: postedWatch(req.body) });
         }
     }));
 

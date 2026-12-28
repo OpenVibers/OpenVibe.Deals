@@ -492,8 +492,14 @@ function watchesPage({ csrf, watches, error, notice, urls, values = {}, defaultA
     // Arriving from a shop's "Alert me" (/watches?kind=keyword&query=zappos.com): the form says so, filled in.
     const kindOpt = (k, label) => html`<option value="${k}"${values.kind === k ? raw(' selected') : ''}>${label}</option>`;
     const audienceText = { private: 'Only me', people: 'Specific people', link: 'Anyone with the link', public: 'Everyone' };
-    const defaultOptions = ['private', 'people', 'link']
-        .map((a) => html`<option value="${a}"${a === defaultAudience ? raw(' selected') : ''}>${audienceText[a]}</option>`);
+    // A default that could not be read is not known: the page says so, preselects nothing and asks for a choice, so
+    // it never shows "Only me" (or any setting) that was not confirmed.
+    const known = Object.prototype.hasOwnProperty.call(audienceText, defaultAudience);
+    const defaultOptions = [
+        known ? '' : html`<option value="" selected disabled>Not known right now: choose one</option>`,
+        ...['private', 'people', 'link']
+            .map((a) => html`<option value="${a}"${a === defaultAudience ? raw(' selected') : ''}>${audienceText[a]}</option>`),
+    ];
     // 12-12 (UI note #644, Codex at 390 px: the privacy defaults filled the first screen and the Add form began below the
     // fold): what people come for first (Add), then their watches, then who can open new ones, folded.
     const listed = watches.length ? html`<ul class="watches">${watches.map((w) => html`<li><strong><a href="/watches/${w.id}">${w.kind === 'search' ? 'Saved search' : w.kind === 'price_below' ? 'Price below' : w.kind === 'product' ? 'Product' : 'Keywords'}</a></strong>:
@@ -509,16 +515,16 @@ ${notice ? html`<p class="notice" role="status">${notice}</p>` : ''}
 <h2 id="add-watch-h">${values.query ? html`Alert me about “${values.query}”` : 'Add a watch'}</h2>
 <label for="w-kind">Kind</label><select id="w-kind" name="kind">${kindOpt('keyword', 'Keywords (notify)')}${kindOpt('price_below', 'Price below (notify)')}${kindOpt('product', 'Product (notify)')}${kindOpt('search', 'Saved search (no notifications)')}</select>
 <label for="w-q">Keywords</label><input id="w-q" name="query" maxlength="200" value="${values.query || ''}">
-<label for="w-p">Product (slug, for product and price watches)</label><input id="w-p" name="product">
-<label for="w-max">Price below</label><input id="w-max" name="max_price" inputmode="decimal">
-<label for="w-cur">Currency</label><input id="w-cur" name="currency" maxlength="3" placeholder="USD">
+<label for="w-p">Product (slug, for product and price watches)</label><input id="w-p" name="product" value="${values.product || ''}">
+<label for="w-max">Price below</label><input id="w-max" name="max_price" inputmode="decimal" value="${values.max_price || ''}">
+<label for="w-cur">Currency</label><input id="w-cur" name="currency" maxlength="3" placeholder="USD" value="${values.currency || ''}">
 <button type="submit">Save</button>
 </form>
 <section aria-labelledby="your-watches-h"><h2 id="your-watches-h">Your watches</h2>
 ${listed}</section>
-<details class="card watch-defaults"><summary><h2 id="new-watch-h">Who can open a new watch: ${audienceText[defaultAudience] || 'Only me'}</h2></summary>
+<details class="card watch-defaults"><summary><h2 id="new-watch-h">Who can open a new watch: ${known ? audienceText[defaultAudience] : 'not known right now'}</h2></summary>
 <form method="post" action="/watches/defaults" class="inline">${csrfField(csrf)}
-<label>Who can open a new watch <select name="audience">${defaultOptions}</select></label>
+<label>Who can open a new watch <select name="audience"${known ? '' : raw(' required')}>${defaultOptions}</select></label>
 <label><input type="checkbox" name="apply_all" value="1"> Apply to all my existing watches</label>
 <button type="submit">Save</button></form>
 <p class="muted">A watch's Share button changes just that one. Your watches are never listed; a shared watch is readable only by whoever holds the link or the people you add.</p></details>
