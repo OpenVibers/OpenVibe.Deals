@@ -29,7 +29,7 @@
  *   DELETE /watches/:id                            deals.watch.delete
  */
 const express = require('express');
-const { run, jsonBody, privateNoStore, ApiError } = require('./errors');
+const { run, jsonBody, privateNoStore, ApiError, leftSignal } = require('./errors');
 const { guard } = require('../auth/viewer');
 const { iso } = require('../domain/values');
 
@@ -125,10 +125,10 @@ function createApi(ctx) {
 
     // Fill in a deal from a link or a photo (OpenVibe Find): { url?, image_url?, q? } → the fields, each with its status
     // and pages, the product it matches and a shoe's OpenVibe.Shoes page. Nothing is posted. Behind DEALS_FIND, off.
-    router.post('/offers/fill', (req, res, next) => (ctx.dealFill.enabled() ? next() : next('route')), guard('deals.offer.submit'), B('deals.offer.fill'), jsonBody, run(async (req) => {
+    router.post('/offers/fill', (req, res, next) => (ctx.dealFill.enabled() ? next() : next('route')), guard('deals.offer.submit'), B('deals.offer.fill'), jsonBody, run(async (req, res) => {
         needSubject(req);
         const b = req.body || {};
-        return await ctx.dealFill.fill(req.viewer.subject, { url: b.url, image_url: b.image_url, q: b.q });
+        return await ctx.dealFill.fill(req.viewer.subject, { url: b.url, image_url: b.image_url, q: b.q }, { signal: leftSignal(res) });
     }));
 
     router.post('/offers', guard('deals.offer.submit'), B('deals.offer.submit'), jsonBody, run(async (req) => {

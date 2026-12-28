@@ -169,6 +169,9 @@ function load(env = process.env) {
             key: env.DEALS_FIND_KEY || '',
             url: trim(env.DEALS_FIND_URL || ''),
             timeoutMs: Math.max(1000, int(env.DEALS_FIND_TIMEOUT_MS, 30000)),
+            // The most one Find call may cost, in dollars (each fill is two calls). Find stops at it and charges what
+            // ran. Unset, zero, negative or not a number → 0.05: a paid read never runs without a limit.
+            maxCostUsd: num(env.DEALS_FIND_MAX_USD, 0) > 0 ? num(env.DEALS_FIND_MAX_USD, 0) : 0.05,
         },
         // OpenVibe.Shoes, which a filled-in shoe links to.
         shoesUrl: trim(env.OV_SHOES_URL || 'https://open.shoes'),

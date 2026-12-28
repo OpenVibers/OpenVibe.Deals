@@ -3,7 +3,7 @@
  * Boots Deals on a temp database with a controllable clock and mocks of its neighbours, and returns
  * a small HTTP client. Every test file gets its own instance.
  *
- *   const t = await boot();                  // t.get(path, { as: user | token, form, json, method, headers })
+ *   const t = await boot();                  // t.get(path, { as: user | token, form, json, method, headers, signal })
  *   t.clock.advance(ms)                      // the app's clock (freshness, hotness, limits, gate)
  *   t.events('deals.watch.matched')          // envelopes in event_outbox
  *   t.submit(user, { url, title, price, … }) // a deal through the no-JS form, → offer row
@@ -72,7 +72,7 @@ async function boot(opts = {}) {
             body = new URLSearchParams(f).toString();
             headers['content-type'] = 'application/x-www-form-urlencoded';
         }
-        const res = await fetch(t.base + p, { method: o.method || (body ? 'POST' : 'GET'), headers, body, redirect: 'manual' });
+        const res = await fetch(t.base + p, { method: o.method || (body ? 'POST' : 'GET'), headers, body, redirect: 'manual', signal: o.signal });
         const text = await res.text();
         return { status: res.status, headers: res.headers, text, json() { return JSON.parse(text); } };
     }
