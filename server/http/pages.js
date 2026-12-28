@@ -391,6 +391,14 @@ function createPages(ctx) {
         if (!offer) { notFound(req, res); return null; }
         if (offer.merged_into) {
             const root = await reads.root(offer);
+            // A link already posted whose deal was merged before the person followed it: the canonical deal keeps the
+            // notice and the validated typed price, and the hop is private and temporary like the page it leads to.
+            if (!json && req.query.duplicate) {
+                const qs = new URLSearchParams({ duplicate: '1', ...submittedPrice(req.query) }).toString();
+                cacheHeaders(req, res, { cacheable: false });
+                res.redirect(302, `${publication.offerPath(root)}?${qs}#report`);
+                return null;
+            }
             res.set('Cache-Control', cache.htmlHeaders({ maxAge: 300 }));
             res.redirect(301, `${publication.offerPath(root)}${json ? '.json' : ''}`);
             return null;

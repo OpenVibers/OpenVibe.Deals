@@ -60,5 +60,44 @@ const { boot, check, done } = require('./helpers/boot');
         assert.match(page.text, /<details class="card" id="report">/);
     });
 
+    await check('merge-before-following-duplicate: a link merged away before the notice is followed keeps it on the canonical deal', async () => {
+        const first = await t.submit(alice, { url: 'https://lamps.example/floor-lamp', title: 'Floor lamp', price: '80.00', currency: 'USD' });
+        t.clock.advance(60 * 1000);
+        const canon = await t.submit(alice, { url: 'https://lamps.example/floor-lamp-black', title: 'Floor lamp, black', price: '79.00', currency: 'USD' });
+        const r = await t.get('/submit', { as: bob, form: { url: 'https://lamps.example/floor-lamp?utm_source=x', title: 'Lamp', price: '24.5', currency: 'usd' } });
+        const location = r.headers.get('location');
+        assert.strictEqual(location, `/d/${first.slug}?duplicate=1&price=24.5&currency=USD#report`);
+        const m = await t.get(`/mod/offers/${first.slug}/merge`, { as: t.mod, form: { into: canon.slug, reason: 'same lamp' } });
+        assert.strictEqual(m.status, 303, m.text.slice(0, 300));
+
+        const hop = await t.get(location.replace(/#.*/, ''), { as: bob });
+        assert.strictEqual(hop.status, 302);
+        assert.strictEqual(hop.headers.get('location'), `/d/${canon.slug}?duplicate=1&price=24.5&currency=USD#report`);
+        assert.doesNotMatch(String(hop.headers.get('cache-control')), /public/);
+        assert.match(String(hop.headers.get('cache-control')), /no-store/);
+        const anon = await t.get(location.replace(/#.*/, ''));
+        assert.strictEqual(anon.status, 302);
+        assert.doesNotMatch(String(anon.headers.get('cache-control')), /public/);
+
+        const page = await t.get(hop.headers.get('location').replace(/#.*/, ''), { as: bob });
+        assert.strictEqual(page.status, 200);
+        assert.match(unescape(page.text), /This link was already posted, so this is its deal\. Your title and price \(24\.5 USD\) were not saved\./);
+        assert.match(page.text, /<details class="card" id="report" open>/);
+        assert.match(page.text, /id="o-price"[^>]*value="24\.5"/);
+        assert.match(page.text, /id="o-currency"[^>]*value="USD"/);
+        assert.doesNotMatch(String(page.headers.get('cache-control')), /public/);
+
+        const bad = await t.get(`/d/${first.slug}?duplicate=1&price=%3Cb%3E1%3C%2Fb%3E&currency=USD`, { as: bob });
+        assert.strictEqual(bad.headers.get('location'), `/d/${canon.slug}?duplicate=1#report`, 'only a validated price travels');
+
+        const ordinary = await t.get(`/d/${first.slug}`);
+        assert.strictEqual(ordinary.status, 301);
+        assert.strictEqual(ordinary.headers.get('location'), `/d/${canon.slug}`);
+        assert.doesNotMatch(String(ordinary.headers.get('cache-control')), /private|no-store/);
+        const json = await t.get(`/d/${first.slug}.json?duplicate=1`);
+        assert.strictEqual(json.status, 301);
+        assert.strictEqual(json.headers.get('location'), `/d/${canon.slug}.json`);
+    });
+
     done();
 })().catch((err) => { console.error(err); process.exit(1); });
