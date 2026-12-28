@@ -156,6 +156,7 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
         refreshDue: db.prepare(REFRESH_LATEST),
         refreshDueOld: db.prepare(REFRESH_OLD),
         sourcePricePending: db.prepare(PENDING_SOURCES),
+        markChecked: db.prepare("UPDATE deal_offer_sources SET refresh_checked_at = ? WHERE kind = 'sources_item' AND ref_service = 'sources' AND ref_id = ?"),
     };
     let lastError = null;
     let lastRunAt = null;
@@ -578,20 +579,34 @@ function createImporter({ config, store, reads, catalog, offers, indexing, sourc
      * Re-confirm imported offers whose latest observation is getting old: when Sources has fetched
      * the item again (retrieved_at advanced) the unchanged item is a new observation at that time.
      * A source that has not been fetched successfully simply lets the offer go stale.
+     * Each item asked about is marked (refresh_checked_at), whatever the answer, and is not asked again
+     * for half the freshness window: unchanged items no longer take every batch from the rest. A failed
+     * call or import marks nothing, so that item is asked again next time.
      */
     async function refresh() {
         if (!enabled()) return { skipped: 'import off' };
         const dueQuery = (await q.sourcePricePending.get()).pending ? q.refreshDueOld : q.refreshDue;
-        const due = await dueQuery.all(store.now() - config.freshnessMs / 2, config.sources.refreshBatch);
+        const half = store.now() - config.freshnessMs / 2;
+        const due = await dueQuery.all(half, half, config.sources.refreshBatch);
         const out = { checked: 0, outcomes: {} };
         for (const { ref_id: id } of due) {
             try {
-                const data = await sources.getItem(id);
+                let data;
+                try { data = await sources.getItem(id); } catch (err) {
+                    if (err.status !== 404) throw err;
+                    // Sources no longer has it: asked and answered, so it waits its turn like the rest.
+                    await q.markChecked.run(store.now(), id);
+                    out.outcomes.not_found = (out.outcomes.not_found || 0) + 1;
+                    continue;
+                }
                 out.checked++;
-                const o = await store.tx(async () => await importItem(data.item));
+                const o = await store.tx(async () => {
+                    const outcome = await importItem(data.item);
+                    await q.markChecked.run(store.now(), id);
+                    return outcome;
+                });
                 for (const x of String(o).split(',')) out.outcomes[x] = (out.outcomes[x] || 0) + 1;
             } catch (err) {
-                if (err.status === 404) continue;
                 lastError = err.message;
                 break;
             }
