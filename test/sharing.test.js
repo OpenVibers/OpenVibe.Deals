@@ -128,26 +128,66 @@ const views = require('../server/render/views');
             const db = t.ctx.store.db;
             const defaultRow = async () => await db.maybe('SELECT audience FROM deals_share_defaults WHERE subject = $1', [kim.subject]);
             assert.deepStrictEqual(await defaultRow(), { audience: 'link' });
-            // The second write (apply to all) fails in the database itself.
-            await db.exec(`CREATE FUNCTION deals_test_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
-                BEGIN RAISE EXCEPTION 'the shares table refused the update'; END $$`);
-            await db.exec('CREATE TRIGGER deals_test_refuse BEFORE UPDATE ON shares FOR EACH ROW EXECUTE FUNCTION deals_test_refuse()');
+            // The second write (apply to all) fails in the database itself, with no DDL the serving role may lack: one
+            // of kim's share rows sits at the top of its integer revision, so `revision + 1` is refused (out of range)
+            // after the default has already been written inside the transaction.
+            const revisionOf = async () => (await db.maybe('SELECT revision FROM shares WHERE service = $1 AND kind = $2 AND resource_id = $3', ['deals', 'watch', id])).revision;
+            const before = await revisionOf();
+            const refuse = async () => await db.exec('UPDATE shares SET revision = 2147483647 WHERE service = $1 AND kind = $2 AND resource_id = $3', ['deals', 'watch', id]);
+            const restore = async () => await db.exec('UPDATE shares SET revision = $4 WHERE service = $1 AND kind = $2 AND resource_id = $3', ['deals', 'watch', id, before]);
+            await refuse();
             try {
                 const failed = await t.get('/watches/defaults', { as: kim, form: { csrf: t.csrf(kim), audience: 'private', apply_all: '1' } });
                 assert.strictEqual(failed.status, 500, 'the person is not sent on as if it worked');
                 assert.ok(failed.text.includes('Your setting was not saved'), 'the page says the setting was not saved');
                 assert.ok(failed.text.includes('Who can open a new watch: Anyone with the link'), 'the page shows the setting still in force');
+                assert.ok(failed.text.includes('<option value="link" selected>'), 'the confirmed link default stays selected');
                 assert.deepStrictEqual(await defaultRow(), { audience: 'link' }, 'the default is not saved without its "apply to all"');
                 assert.deepStrictEqual(await audienceRow(id), { audience: 'link' });
+                assert.strictEqual(await revisionOf(), 2147483647, 'the refused update changed nothing');
             } finally {
-                await db.exec('DROP TRIGGER deals_test_refuse ON shares');
-                await db.exec('DROP FUNCTION deals_test_refuse()');
+                await restore();
             }
             const saved = await t.get('/watches/defaults', { as: kim, form: { csrf: t.csrf(kim), audience: 'private', apply_all: '1' } });
             assert.strictEqual(saved.status, 303, saved.text);
             assert.deepStrictEqual(await defaultRow(), { audience: 'private' });
             assert.deepStrictEqual(await audienceRow(id), { audience: 'private' });
             assert.strictEqual((await t.get(`/watches/${id}`)).status, 404, 'the watch is Only me again');
+        });
+
+        await check('a failed save whose default then cannot be read says it is not known, never Only me', async () => {
+            const db = t.ctx.store.db;
+            // A confirmed "Anyone with the link" default, as before the failure.
+            await db.exec(`INSERT INTO deals_share_defaults (subject, audience, updated_at) VALUES ($1, 'link', now())
+                ON CONFLICT (subject) DO UPDATE SET audience = excluded.audience, updated_at = now()`, [kim.subject]);
+            const confirmed = await t.get('/watches', { as: kim });
+            assert.ok(confirmed.text.includes('Who can open a new watch: Anyone with the link'), 'a confirmed default is shown');
+            assert.ok(confirmed.text.includes('<option value="link" selected>'));
+            const before = (await db.maybe('SELECT revision FROM shares WHERE service = $1 AND kind = $2 AND resource_id = $3', ['deals', 'watch', id])).revision;
+            await db.exec('UPDATE shares SET revision = 2147483647 WHERE service = $1 AND kind = $2 AND resource_id = $3', ['deals', 'watch', id]);
+            const readDefault = t.ctx.sharing.defaultOf;
+            t.ctx.sharing.defaultOf = async () => { throw new Error('the default could not be read'); };
+            try {
+                const failed = await t.get('/watches/defaults', { as: kim, form: { csrf: t.csrf(kim), audience: 'private', apply_all: '1' } });
+                assert.strictEqual(failed.status, 500);
+                assert.ok(failed.text.includes('Your setting was not saved'));
+                assert.ok(failed.text.includes('Who can open a new watch: not known right now'), 'the page says the default is not known');
+                assert.ok(!failed.text.includes('Who can open a new watch: Only me'), 'an unread default is never shown as Only me');
+                assert.ok(!/<option value="(private|people|link)" selected>/.test(failed.text), 'no setting is preselected');
+                assert.ok(failed.text.includes('<option value="" selected disabled>Not known right now: choose one</option>'));
+                assert.ok(failed.text.includes('<select name="audience" required>'), 'saving again needs a choice');
+                const page = await t.get('/watches', { as: kim });
+                assert.strictEqual(page.status, 200);
+                assert.ok(page.text.includes('Who can open a new watch: not known right now'), 'the plain page says so too');
+                assert.ok(!page.text.includes('Who can open a new watch: Only me'));
+            } finally {
+                t.ctx.sharing.defaultOf = readDefault;
+                await db.exec('UPDATE shares SET revision = $4 WHERE service = $1 AND kind = $2 AND resource_id = $3', ['deals', 'watch', id, before]);
+            }
+            assert.deepStrictEqual(await db.maybe('SELECT audience FROM deals_share_defaults WHERE subject = $1', [kim.subject]), { audience: 'link' }, 'the confirmed link default is kept');
+            assert.deepStrictEqual(await audienceRow(id), { audience: 'private' }, 'the watch is unchanged by the failed save');
+            const again = await t.get('/watches', { as: kim });
+            assert.ok(again.text.includes('Who can open a new watch: Anyone with the link'), 'once it can be read, the confirmed default shows');
         });
 
         await check('deleting a watch takes its share row with it', async () => {

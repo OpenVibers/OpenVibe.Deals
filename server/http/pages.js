@@ -674,7 +674,11 @@ function createPages(ctx) {
     };
     async function watchesPage(req, res, status = 200, { error, notice, values } = {}) {
         const list = await Promise.all((await watches.list(req.viewer.subject)).map(watches.dto));
-        const defaultAudience = ctx.sharing ? await ctx.sharing.defaultOf(req.viewer.subject).catch(() => 'private') : 'private';
+        // A default that cannot be read is not known: null, never "Only me" (the page says it is not known right now).
+        const defaultAudience = ctx.sharing ? await ctx.sharing.defaultOf(req.viewer.subject).catch((err) => {
+            ctx.log.warn('[Deals] the watch default could not be read:', err.message);
+            return null;
+        }) : 'private';
         send(req, res, status, { title: 'Watches', decision: pageDecision('/watches', { indexable: false }), head: SHARE_HEAD, body: views.watchesPage({ csrf: csrf(req), watches: list, error, notice, urls, values: values || watchValues(req.query), defaultAudience }) });
     }
 
