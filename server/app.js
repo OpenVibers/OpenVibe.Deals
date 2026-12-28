@@ -96,7 +96,7 @@ async function createApp(opts = {}) {
     const offers = createOffers({ config, store, reads, catalog, publication, indexing, hotness, watches, limits, access, community, outbox });
     const flags = createFlags({ config, store, reads, limits, access, publication, logAction: offers.logAction, outbox });
     const votes = createVotes({ config, store, reads, hotness, limits, flags, people, outbox });
-    const listings = createListings({ store });
+    const listings = createListings({ store, countTtlMs: config.countTtlMs });
     const latestPrices = require('./domain/latest-prices').createLatestPrices({ store, log });
     const importer = createImporter({ config, store, reads, catalog, offers, indexing, sources, log });
     // Crowdfunding discovery (domain/campaigns.js): Sources' crowdfunding items through the same chassis, its own cursor.

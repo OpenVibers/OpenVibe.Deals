@@ -16,6 +16,7 @@
  */
 const { tokens } = require('./values');
 const { UNDER_OLD, UNDER_LATEST, PENDING_OFFERS } = require('./latest-prices');
+const { ttlCache } = require('../http/ttl-cache');
 
 /** Search bounds: a search runs a LIKE scan per word, so a caller cannot grow the work without limit. */
 const SEARCH_QUERY_MAX = 100;   // characters kept from the raw query
@@ -70,13 +71,32 @@ function searchRank(words, t) {
     return { sql: `(${terms.join(' + ')})`, params };
 }
 
-function createListings({ store }) {
+/**
+ * The newest list's key: "<created_at>.<seq>" of the last row a reader saw. The next page is the rows after it in
+ * the list's own order, read from migration 0024's index, instead of every row before it again (OFFSET).
+ */
+const newestKey = (row) => `${Number(row.created_at)}.${Number(row.seq)}`;
+function parseNewestKey(text) {
+    const m = /^(\d{1,16})\.(\d{1,16})$/.exec(String(text == null ? '' : text));
+    if (!m) return null;
+    const createdAt = Number(m[1]); const seq = Number(m[2]);
+    return Number.isSafeInteger(createdAt) && Number.isSafeInteger(seq) ? { createdAt, seq } : null;
+}
+
+/**
+ * countTtlMs: how long the active count that decorates a page ("N deals") is remembered (config.countTtlMs; 0 = every
+ * read counts). One count runs at a time and its readers share it; a count that failed is not remembered, so a reader
+ * gets the error, never a zero.
+ */
+function createListings({ store, countTtlMs = 0 }) {
     const { db } = store;
     const q = {
         // An offer's latest hotness is on the offer (hot_latest, kept by hotness.js; migration 0010's index matches this order).
         hot: db.prepare(`SELECT o.*, o.hot_latest AS hot FROM deal_offers o
                          WHERE o.status = 'active' AND o.merged_into IS NULL ORDER BY COALESCE(o.hot_latest, 0) DESC, o.created_at DESC, o.seq DESC LIMIT ? OFFSET ?`),
         newest: db.prepare(`SELECT o.* FROM deal_offers o WHERE o.status = 'active' AND o.merged_into IS NULL ORDER BY o.created_at DESC, o.seq DESC LIMIT ? OFFSET ?`),
+        newestAfter: db.prepare(`SELECT o.* FROM deal_offers o WHERE o.status = 'active' AND o.merged_into IS NULL AND (o.created_at, o.seq) < (?, ?)
+                                 ORDER BY o.created_at DESC, o.seq DESC LIMIT ?`),
         countActive: db.prepare("SELECT COUNT(*) AS n FROM deal_offers WHERE status = 'active' AND merged_into IS NULL"),
         byStore: db.prepare(`SELECT * FROM deal_offers WHERE store_id = ? AND merged_into IS NULL AND status <> 'disabled' ORDER BY status = 'active' DESC, created_at DESC LIMIT ? OFFSET ?`),
         countStore: db.prepare(`SELECT COUNT(*) AS n FROM deal_offers WHERE store_id = ? AND merged_into IS NULL AND status <> 'disabled'`),
@@ -140,10 +160,15 @@ function createListings({ store }) {
         return { total, rows, words };
     }
 
+    // Wrapped in an object: ttlCache keeps only a truthy value, and an empty site's 0 is a count to remember too.
+    const activeCount = ttlCache(async () => ({ n: Number((await q.countActive.get()).n) }), { ttlMs: countTtlMs, now: store.now || Date.now });
+
     return {
         hot: async (limit, offset) => await q.hot.all(limit, offset),
         newest: async (limit, offset) => await q.newest.all(limit, offset),
-        countActive: async () => (await q.countActive.get()).n,
+        /** The rows after `after` (parseNewestKey) in the newest order. */
+        newestAfter: async (after, limit) => await q.newestAfter.all(after.createdAt, after.seq, limit),
+        countActive: async () => (await activeCount()).n,
         byStore: async (storeId, limit, offset) => await q.byStore.all(storeId, limit, offset),
         countStore: async (storeId) => (await q.countStore.get(storeId)).n,
         storeStats: async (storeId, now = Date.now()) => {
@@ -179,4 +204,4 @@ function createListings({ store }) {
 /** "Best Buy" → "best-buy", "Target.com" → "target-com": a seller's address under /at/ (and a category's under /c/). */
 const sellerSlug = (name) => String(name || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
 
-module.exports = { createListings, sellerSlug };
+module.exports = { createListings, sellerSlug, newestKey, parseNewestKey };
