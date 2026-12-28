@@ -65,7 +65,11 @@ const { boot, check, done, robotsOf, jsonLd, HOUR } = require('./helpers/boot');
         for (const re of [/Mini drone with camera/, /79.00 USD/, /\+ 4.99 USD shipping/, /Price history/, /Submitted by a member/, /Gadgets Inc/, /<strong>mini<\/strong>/, /\.json"/, /Sign in<\/a> to vote/]) assert.match(r.text, re);
         assert.match(r.text, /rel="nofollow noopener ugc"/);
         const types = jsonLd(r.text).map((x) => x['@type']);
-        assert.deepStrictEqual(types, ['Product', 'BreadcrumbList']);
+        // openvibe-shared 4.562.0: every indexable page also names OpenVibe and its own site, after the page's nodes.
+        assert.deepStrictEqual(types, ['Product', 'BreadcrumbList', 'Organization', 'WebSite']);
+        const [org, site] = jsonLd(r.text).slice(2);
+        assert.strictEqual(org['@id'], 'https://openvibe.network/#org', "OpenVibe's organization");
+        assert.deepStrictEqual([site['@id'], site.name, site.url, site.publisher['@id']], ['https://openvibe.deals/#site', 'OpenVibe.Deals', 'https://openvibe.deals/', org['@id']], 'the site is OpenVibe.Deals, published by OpenVibe');
         const ld = jsonLd(r.text)[0].offers[0];
         assert.deepStrictEqual([ld.price, ld.priceCurrency, ld.itemCondition, ld.seller.name], [79, 'USD', 'https://schema.org/NewCondition', 'Gadgets Inc']);
         assert.strictEqual(ld.shippingDetails.shippingRate.value, '4.99');
