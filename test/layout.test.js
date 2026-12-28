@@ -10,6 +10,9 @@ const { renderPage } = require('../server/render/layout');
 
 const count = (html, re) => (html.match(re) || []).length;
 const split = (html) => ({ head: html.slice(0, html.indexOf('</head>')), body: html.slice(html.indexOf('</head>')) });
+// The document's own <title> elements: an inline SVG's <title> is that drawing's accessible name (the first-paint bar's
+// mark carries one), not a second page title.
+const documentTitles = (html) => count(html.replace(/<svg\b[\s\S]*?<\/svg>/g, ''), /<title>/g);
 
 (async () => {
     const t = await boot();
@@ -24,7 +27,7 @@ const split = (html) => ({ head: html.slice(0, html.indexOf('</head>')), body: h
         const r = await t.get(`/d/${deal.slug}`);
         assert.strictEqual(r.status, 200);
         const { head, body } = split(r.text);
-        assert.strictEqual(count(r.text, /<title>/g), 1, 'exactly one <title>');
+        assert.strictEqual(documentTitles(r.text), 1, 'exactly one <title>');
         assert.ok(head.includes('<title>Mini drone with camera · OpenVibe.Deals</title>'), 'the composed title');
         assert.ok(head.includes(`<link rel="canonical" href="https://openvibe.deals/d/${deal.slug}">`), 'the canonical');
         assert.strictEqual(count(head, /<meta name="robots"/g), 1, 'one robots meta');

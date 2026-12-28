@@ -107,7 +107,7 @@ function renderPage(o) {
     const agentHead = o.agent && o.canonical
         ? require('openvibe-shared/agent-layer').linkHeaderTags(o.canonical, `${o.config.baseUrl.replace(/\/+$/, '')}/llms.txt`).head
         : '';
-    return withViewOpen(layout.renderDocument({
+    const document = layout.renderDocument({
         // The head names the page's own Markdown twin, and carries the rules that show the picked pane of a pick
         // block (there is one per pane, written for the page).
         head: [o.feedLinks, o.head, agentHead, o.path === '/' ? '' : `<link rel="stylesheet" href="${asset('css/deal-cards.css')}">`, ...(o.inlineStyles || []).map((css) => `<style>${css}</style>`), signedIn ? '' : `<script src="${asset('js/passkey-signin.js')}" defer></script>`].filter(Boolean).join('\n'),
@@ -144,7 +144,11 @@ function renderPage(o) {
             html: frame.shipped({ service: 'deals', title: `Recently shipped on ${SITE_NAME}` }),
         }) : '',
         bodyClass: o.bodyClass,
-    }), o.viewOpen);
+    });
+    // The finished bar is in the first paint (openvibe-shared 4.548.0+ frame.finishDocument; the pin is 4.556.0): the mark, the places and
+    // their icons drawn, ready to hydrate, with the no-JavaScript list beside it. No silent fallback to the old text bar.
+    const printed = frame.finishDocument(document, { name: SITE_NAME, service: 'deals', home: '/', url: o.canonical || o.config.baseUrl + (o.path || '/'), navbar: nav });
+    return withViewOpen(printed, o.viewOpen);
 }
 
 /**
