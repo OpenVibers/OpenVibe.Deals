@@ -37,6 +37,8 @@ const ssr = require('openvibe-publishing/ssr');
 const { renderPage, SITE_SUMMARY, oneGraph } = require('../render/layout');
 const sharedSeo = require('openvibe-shared/seo');
 const related = require('openvibe-shared/related');
+/** The longest a deal or product page waits for the Search Fabric's related rows when they are not cached (ms). */
+const RELATED_WAIT_MS = 250;
 const views = require('../render/views');
 const home = require('../render/home');
 const { viewRef } = require('../render/view-ref');
@@ -136,6 +138,14 @@ function createPages(ctx) {
     // draws, as BreadcrumbList. The last crumb is the page itself. A page kept out of the index carries nothing.
     const trail = (decision, crumbs, canonical) => (/noindex/i.test(String((decision && decision.robots) || '')) ? null
         : oneGraph([seo.structuredData.breadcrumbs(crumbs.map((c) => ({ name: c.name, url: c.url ? publication.abs(c.url) : canonical })))]));
+    // What else OpenVibe has on a deal or a product (openvibe-shared/related): the rows the public Search Fabric answers for
+    // its title, printed in the HTML so a crawler sees them too. Search's answer is kept for a minute; on a miss the page
+    // waits at most RELATED_WAIT_MS for it (Shared's own cap is 800 ms, too long to add to a deal page when Network is
+    // slow), and a late or failed answer means the browser piece fills the place after load instead. Never throws.
+    // ctx.relatedFetch is a test's stand-in for the network.
+    const elsewhereFor = (q, here) => related.search(q, { site: 'openvibe.deals', here, limit: 6, timeoutMs: RELATED_WAIT_MS, ...(ctx.relatedFetch ? { fetch: ctx.relatedFetch } : {}) })
+        .then((items) => related.render({ items, q, site: 'openvibe.deals', css: ovServe.url('ov-related.css') }))
+        .catch(() => '');
     /** The list pages: each one's path, heading, intro and rows (newest-first unless said). */
     const LISTS = {
         hot: { path: '/hot', heading: 'Hot deals', intro: 'Ranked by community vote score and how long ago each deal was first seen. Every price shows when it was observed.',
@@ -355,6 +365,9 @@ function createPages(ctx) {
         const r = v.root;
         if (r.status === 'disabled') return { status: 410, page: null, removed: r };
         const person = viewer.kind === 'user' && Boolean(viewer.subject);
+        const canonical = publication.abs(publication.offerPath(r));
+        // Asked first, so the wait for Search runs alongside Community's comments instead of after them.
+        const elsewhereP = elsewhereFor(r.title, canonical);
         const c = await readComments(r, r.title, ov);
         const mergedComments = [];
         for (const m of v.members.slice(0, 3)) {
@@ -363,15 +376,7 @@ function createPages(ctx) {
             try { const data = await community.readThread(tid, { ctx: ov }); mergedComments.push({ title: m.title, comments: { state: 'ok', comments: data.comments || [] } }); } catch { mergedComments.push({ title: m.title, comments: { state: 'unavailable' } }); }
         }
         const isMod = access.isStaff(viewer);
-        const canonical = publication.abs(publication.offerPath(r));
-        // What else OpenVibe has on the deal (openvibe-shared/related): the rows the public Search Fabric answers for its
-        // title, printed in the HTML so a crawler sees them too (the place the browser piece filled after load until now).
-        // It never waits long, never throws, and prints nothing when there is nothing. ctx.relatedFetch is a test's
-        // stand-in for the network.
-        const elsewhere = related.render({
-            items: await related.search(r.title, { site: 'openvibe.deals', here: canonical, limit: 6, ...(ctx.relatedFetch ? { fetch: ctx.relatedFetch } : {}) }),
-            q: r.title, site: 'openvibe.deals', css: ovServe.url('ov-related.css'),
-        });
+        const elsewhere = await elsewhereP;
         return {
             status: 200,
             page: {
@@ -501,16 +506,12 @@ function createPages(ctx) {
         const json = raw.endsWith('.json');
         const product = await catalog.productBySlug(json ? raw.slice(0, -5) : raw);
         if (!product) return null;
+        const canonical = publication.abs(publication.productPath(product));
+        // Asked first, so the wait for Search runs alongside the product's offer reads instead of after them.
+        const elsewhereP = json ? null : elsewhereFor(product.name, canonical);
         const pv = await publication.productView(product);
         if (json) return { json: true, product, pv };
-        const canonical = publication.abs(publication.productPath(product));
-        // What else OpenVibe has on the product (openvibe-shared/related): rows the public Search Fabric answers for its
-        // name, printed in the HTML so a crawler sees them too. It never waits long, never throws, and prints nothing when
-        // there is nothing. ctx.relatedFetch is a test's stand-in for the network.
-        const elsewhere = related.render({
-            items: await related.search(product.name, { site: 'openvibe.deals', here: canonical, limit: 6, ...(ctx.relatedFetch ? { fetch: ctx.relatedFetch } : {}) }),
-            q: product.name, site: 'openvibe.deals', css: ovServe.url('ov-related.css'),
-        });
+        const elsewhere = await elsewhereP;
         return {
             status: 200,
             page: {
@@ -929,4 +930,4 @@ function createPages(ctx) {
     return { router, notFound, messagePage, publicViews, warm: [homeData, hotData] };
 }
 
-module.exports = { createPages, GlossaryUnavailable };
+module.exports = { createPages, GlossaryUnavailable, RELATED_WAIT_MS };

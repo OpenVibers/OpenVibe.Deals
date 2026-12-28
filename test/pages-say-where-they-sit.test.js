@@ -8,6 +8,7 @@
 const assert = require('assert');
 const { boot, check, done } = require('./helpers/boot');
 const audit = require('openvibe-shared/crawler-readability');
+const { RELATED_WAIT_MS } = require('../server/http/pages');
 
 // What the public Search Fabric answers for a deal's title: rows on other sites, one here, one private.
 const ROWS = [
@@ -85,6 +86,29 @@ const ROWS = [
             assert.ok(!r.text.includes('data-ov-ssr') && !r.text.includes('class="ovrl"'), 'no empty section');
             assert.match(r.text, /<section class="dl-related" data-ov-related data-q="Steel kettle"/, 'the browser still has its place');
         });
+
+        // A slow Network must not make a deal or product page slow: on a cache miss the page gives Search at most
+        // RELATED_WAIT_MS (Shared's own default, 800 ms, held an uncached page nearly a second), then leaves the place to
+        // the browser. The stand-in never answers; it notes when the page gave up on it.
+        for (const [kind, make] of [
+            ['deal', async () => '/d/' + (await t.submit(alice, { url: 'https://gadgets.example/lamp', title: 'Desk lamp with clamp', price: '24.00', currency: 'USD', condition: 'new', availability: 'in_stock', store_name: 'Gadgets Inc' })).slug],
+            ['product', async () => '/p/' + (await t.ctx.catalog.resolve({ name: 'Folding bike pump', gtin: '0123456789029' })).product.slug],
+        ]) {
+            await check('a ' + kind + ' page waits at most ' + RELATED_WAIT_MS + ' ms for a Search that does not answer', async () => {
+                const path = await make();
+                const gaveUp = [];
+                t.ctx.relatedFetch = (url, { signal } = {}) => {
+                    const asked = Date.now();
+                    return new Promise((resolve, reject) => signal.addEventListener('abort', () => { gaveUp.push(Date.now() - asked); reject(new Error('aborted')); }));
+                };
+                const r = await t.get(path);
+                assert.strictEqual(r.status, 200, r.text.slice(0, 300));
+                assert.strictEqual(gaveUp.length, 1, 'the page asked Search once and gave up on it');
+                assert.ok(gaveUp[0] < 500, 'gave up after ' + gaveUp[0] + ' ms, not Shared\'s 800');
+                assert.ok(!r.text.includes('data-ov-ssr'), 'no section from a Search that did not answer');
+                if (kind === 'deal') assert.match(r.text, /<section class="dl-related" data-ov-related data-q="Desk lamp with clamp"/, 'the browser still has its place');
+            });
+        }
     } finally {
         await t.close();
     }
