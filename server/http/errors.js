@@ -36,4 +36,11 @@ function privateNoStore(res) {
     res.vary('Authorization');
 }
 
-module.exports = { ApiError, run, jsonBody, privateNoStore };
+/** A signal that aborts when the response's connection closes before the answer was sent (the person left). */
+function leftSignal(res) {
+    const ac = new AbortController();
+    res.on('close', () => { if (!res.writableFinished) ac.abort(); });
+    return ac.signal;
+}
+
+module.exports = { ApiError, run, jsonBody, privateNoStore, leftSignal };

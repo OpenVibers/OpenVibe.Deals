@@ -68,6 +68,18 @@ const field = (page, name) => ([...page.matchAll(new RegExp(`name="${name}"[^>]*
         assert.strictEqual(r.fields.price.value, '39600');
     });
 
+    await check('the dollar limit per call: DEALS_FIND_MAX_USD, and 0.05 when it is unset, zero or not a number', async () => {
+        const load = (v) => require('../server/config').load({ ...process.env, DEALS_FIND_MAX_USD: v }).find.maxCostUsd;
+        assert.strictEqual(load('0.02'), 0.02);
+        for (const v of ['', '0', '-1', 'lots']) assert.strictEqual(load(v), 0.05, `DEALS_FIND_MAX_USD=${v}`);
+        const seen = [];
+        const { createDealFill } = require('../server/domain/deal-fill');
+        const catalog = { normAlias: () => null, matchAlias: async () => null };
+        const on = createDealFill({ config: { find: { enabled: true, maxCostUsd: 0.02 } }, catalog, publication: {}, find: async (input) => { seen.push(input.max_cost_usd); return JSON.parse(JSON.stringify(input.profile === 'deal' ? DEAL : PRODUCT)); } });
+        await on.fill('usr_x', { url: 'https://www.timberland.co.jp/sonic' });
+        assert.deepStrictEqual(seen, [0.02, 0.02]);
+    });
+
     // Fills are capped at 6 a minute per person: each check starts a new minute.
     let limitsAt = Date.now();
     const t = await boot({ find, env: { DEALS_FIND: 'on', DEALS_FIND_TIMEOUT_MS: '1000' }, limitsNow: () => limitsAt });
@@ -84,6 +96,7 @@ const field = (page, name) => ([...page.matchAll(new RegExp(`name="${name}"[^>]*
             assert.strictEqual(r.status, 200, r.text.slice(0, 300));
             assert.deepStrictEqual(find.calls.map((c) => c.input.profile).sort(), ['deal', 'product']);
             assert.ok(find.calls.every((c) => c.input.url === 'https://www.timberland.co.jp/sonic' && c.input.private === true), 'the link without tracking, private');
+            assert.ok(find.calls.every((c) => c.input.max_cost_usd === 0.05), 'each paid call carries the default dollar limit');
             assert.strictEqual(field(r.text, 'url'), 'https://www.timberland.co.jp/sonic');
             assert.strictEqual(field(r.text, 'price'), '39600');
             assert.strictEqual(field(r.text, 'currency'), 'JPY');
@@ -225,5 +238,91 @@ const field = (page, name) => ([...page.matchAll(new RegExp(`name="${name}"[^>]*
             assert.ok(empty.text.includes('Paste a link that starts with https://'));
         });
     } finally { await t.close(); }
+
+    // Leaving while it reads (a 60 s Find timeout, so a stop can only come from the person leaving).
+    const t2 = await boot({ find, env: { DEALS_FIND: 'on', DEALS_FIND_TIMEOUT_MS: '60000' }, limitsNow: () => limitsAt });
+    const step2 = (name, fn) => check(name, async () => { limitsAt += 61_000; await fn(); });
+    try {
+        const alice = t2.network.addUser('alice');
+        const bob = t2.network.addUser('bob');
+        /** Hold Find until released; → { release, called(n) }: called resolves once n calls are in. */
+        const hold = () => {
+            const plan = find.plan;
+            let release;
+            const gate = new Promise((r) => { release = r; });
+            find.plan = async (input) => { await gate; return plan(input); };
+            find.calls.length = 0;
+            const called = async (n) => { while (find.calls.length < n) await new Promise((r) => setTimeout(r, 5)); };
+            return { release: () => { release(); find.plan = plan; }, called };
+        };
+        // Find's own timeout is a minute here, so only the person leaving can stop a call within these 5 s.
+        const stoppedAll = async () => {
+            const until = Date.now() + 5000;
+            while (!find.calls.every((c) => c.signal.aborted)) {
+                assert.ok(Date.now() < until, 'the calls were not told to stop when the person left');
+                await new Promise((r) => setTimeout(r, 5));
+            }
+        };
+
+        await step2('the person leaves the page while it reads: the paid read stops, and the next click reads anew', async () => {
+            const h = hold();
+            try {
+                const leave = new AbortController();
+                const form = { url: 'https://shop.example/left' };
+                const gone = t2.get('/submit/fill', { as: alice, form, signal: leave.signal }).catch(() => 'left');
+                await h.called(2);
+                assert.ok(find.calls.every((c) => !c.signal.aborted), 'running while the page waits');
+                leave.abort();
+                assert.strictEqual(await gone, 'left');
+                await stoppedAll();
+                const first = find.calls.slice();
+                h.release();
+                const again = await t2.get('/submit/fill', { as: alice, form });
+                assert.strictEqual(again.status, 200, again.text.slice(0, 200));
+                assert.strictEqual(field(again.text, 'price'), '39600');
+                assert.strictEqual(find.calls.length, 4, 'a new read, not the stopped one');
+                assert.ok(first.every((c) => c.signal.aborted) && find.calls.slice(2).every((c) => !c.signal.aborted));
+            } finally { h.release(); }
+        });
+
+        await step2('the API caller hangs up while it reads: the paid read stops there too', async () => {
+            const h = hold();
+            try {
+                const leave = new AbortController();
+                const gone = t2.get('/api/v1/offers/fill', { as: bob, json: { url: 'https://shop.example/api-left' }, signal: leave.signal }).catch(() => 'left');
+                await h.called(2);
+                leave.abort();
+                assert.strictEqual(await gone, 'left');
+                await stoppedAll();
+            } finally { h.release(); }
+        });
+
+        await step2('a double click where the first click is dropped: the read goes on for the second, paid once', async () => {
+            const h = hold();
+            try {
+                const first = new AbortController();
+                const form = { url: 'https://shop.example/double' };
+                const a = t2.get('/submit/fill', { as: alice, form, signal: first.signal }).catch(() => 'left');
+                await h.called(2);
+                const { fill } = t2.ctx.dealFill;
+                let joined;
+                const inside = new Promise((r) => { joined = r; });
+                t2.ctx.dealFill.fill = (...args) => { const p = fill(...args); joined(); return p; };
+                const b = t2.get('/submit/fill', { as: alice, form });
+                await inside;
+                t2.ctx.dealFill.fill = fill;
+                first.abort();
+                assert.strictEqual(await a, 'left');
+                await new Promise((r) => setTimeout(r, 30));
+                assert.ok(find.calls.every((c) => !c.signal.aborted), 'the second click still waits for it');
+                h.release();
+                const rb = await b;
+                assert.strictEqual(rb.status, 200, rb.text.slice(0, 200));
+                assert.strictEqual(field(rb.text, 'price'), '39600');
+                assert.strictEqual(find.calls.length, 2, 'one read for both clicks');
+            } finally { h.release(); }
+        });
+
+    } finally { await t2.close(); }
     done();
 })();

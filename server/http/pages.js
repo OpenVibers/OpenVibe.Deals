@@ -44,6 +44,7 @@ const glossaryView = require('../render/glossary');
 const { csrfToken, checkCsrf } = require('../auth/forms');
 const { ApiError, iso, parseAmount, parseCurrency } = require('../domain/values');
 const { ttlCache } = require('./ttl-cache');
+const { leftSignal } = require('./errors');
 
 const PER_PAGE = 25;
 class GlossaryUnavailable extends Error {}
@@ -643,11 +644,14 @@ function createPages(ctx) {
         if (!formGuard(req, res, '/submit')) return;
         const b = req.body || {};
         const input = { url: typeof b.url === 'string' ? b.url.slice(0, 2048) : '', image_url: typeof b.image_url === 'string' ? b.image_url.slice(0, 2048) : '' };
+        // The person leaves while it reads: the paid read stops (unless the same person still waits for it).
+        const left = leftSignal(res);
         try {
-            const r = await dealFill.fill(req.viewer.subject, input);
+            const r = await dealFill.fill(req.viewer.subject, input, { signal: left });
             const values = Object.fromEntries(Object.entries(r.fields).map(([k, f]) => [k, f.value]));
             send(req, res, 200, { title: 'Submit a deal', decision: pageDecision('/submit', { indexable: false }), body: views.submitForm({ csrf: csrf(req), values: { ...values, url: r.url || '' }, fill: fillState(input, r) }) });
         } catch (err) {
+            if (left.aborted) return;
             if (!(err instanceof ApiError)) throw err;
             if (err.extra && err.extra.retry_after) res.set('Retry-After', String(err.extra.retry_after));
             send(req, res, err.status, { title: 'Submit a deal', decision: pageDecision('/submit', { indexable: false }), body: views.submitForm({ csrf: csrf(req), values: { url: input.url }, fill: fillState(input, null, err.message) }) });

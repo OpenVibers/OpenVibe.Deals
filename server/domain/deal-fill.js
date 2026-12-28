@@ -11,7 +11,8 @@
  * Nothing is stored and nothing is posted: the person checks every field and posts the form themselves. One person's
  * identical fills in flight share one call (a double click is charged once); two people never share a call or an
  * answer, and nothing is cached. A Find that fails, times out or answers something unreadable is an error, never
- * "nothing found".
+ * "nothing found". Each call carries a dollar limit (DEALS_FIND_MAX_USD), and a fill everyone who asked for it has
+ * left is stopped: Find charges what ran, so a read nobody waits for is not paid to the end.
  */
 const { ApiError, normalizeUrl, pictureUrl } = require('./values');
 
@@ -52,6 +53,7 @@ function valueText(v) {
 
 function createDealFill({ config, catalog, publication, find = null, timeoutMs = 30000 }) {
     const inflight = new Map();
+    const maxCostUsd = config.find && config.find.maxCostUsd > 0 ? config.find.maxCostUsd : 0.05;
     const shoesBase = String(config.shoesUrl || 'https://open.shoes').replace(/\/+$/, '');
     // A mistyped OV_SHOES_URL drops the OpenVibe.Shoes link; it never stops Deals from starting.
     let shoesHost = null;
@@ -69,15 +71,17 @@ function createDealFill({ config, catalog, publication, find = null, timeoutMs =
         return { url, image: photo ? { url: photo } : null, q: words(body.q, 200) || null };
     }
 
-    /** One Find call, ended at the timeout. A failure, a timeout or an unreadable answer → { error }. */
-    async function ask(profile, input) {
+    /** One Find call, ended at the timeout or when `stop` aborts. A failure, a timeout, a stop or an unreadable answer → { error }. */
+    async function ask(profile, input, stop) {
         const ac = new AbortController();
         let timer;
+        let onStop;
         const late = new Promise((resolve) => { timer = setTimeout(() => { ac.abort(); resolve({ error: 'timeout' }); }, timeoutMs); });
+        const stopped = new Promise((resolve) => { onStop = () => { ac.abort(); resolve({ error: 'stopped' }); }; stop.addEventListener('abort', onStop, { once: true }); });
         const call = Promise.resolve()
-            .then(() => find({ profile, ...(input.url ? { url: input.url } : {}), ...(input.image ? { image: input.image } : {}), ...(input.q ? { q: input.q } : {}), private: true, purpose: 'Fill in a deal on OpenVibe.Deals' }, { signal: ac.signal }))
+            .then(() => (ac.signal.aborted ? Promise.reject(new Error('stopped')) : find({ profile, ...(input.url ? { url: input.url } : {}), ...(input.image ? { image: input.image } : {}), ...(input.q ? { q: input.q } : {}), private: true, purpose: 'Fill in a deal on OpenVibe.Deals', max_cost_usd: maxCostUsd }, { signal: ac.signal })))
             .then((answer) => (readable(answer) ? { answer } : { error: 'unreadable' }), () => ({ error: 'failed' }));
-        try { return await Promise.race([call, late]); } finally { clearTimeout(timer); }
+        try { return await Promise.race([call, late, stopped]); } finally { clearTimeout(timer); stop.removeEventListener('abort', onStop); }
     }
 
     /** A fact as a form field: its text, status, pages and the values other pages give. */
@@ -106,8 +110,9 @@ function createDealFill({ config, catalog, publication, find = null, timeoutMs =
         return shoe ? `${shoesBase}/shoes?q=${encodeURIComponent(words(shoe.name, 80))}` : null;
     }
 
-    async function build(input) {
-        const [deal, product] = await Promise.all([ask('deal', input), ask('product', input)]);
+    async function build(input, stop) {
+        const [deal, product] = await Promise.all([ask('deal', input, stop), ask('product', input, stop)]);
+        if (stop.aborted) throw new ApiError(503, 'find.stopped', 'Stopped: the page was left before the link was read.');
         const d = deal.answer ? firstThing(deal.answer) : null;
         const p = product.answer ? firstThing(product.answer) : null;
         // Nothing named while one of the two reads failed is a failure, not "nothing found": the read that failed
@@ -156,14 +161,43 @@ function createDealFill({ config, catalog, publication, find = null, timeoutMs =
         return { url: input.url || (fields.url ? fields.url.value : null), fields, product: match, shoes: shoesLink(things), gaps: [...new Set(gaps.filter((g) => typeof g === 'string' && g))].slice(0, MAX_GAPS), recognised: things.length > 0 };
     }
 
-    /** Fill for one signed-in person. → { url, fields, product, shoes, gaps, recognised }. */
-    async function fill(subject, body) {
+    /**
+     * Fill for one signed-in person. → { url, fields, product, shoes, gaps, recognised }. `signal` aborts when the asker
+     * left: the shared read stops once no one waits for it, and a later click starts a new one.
+     */
+    async function fill(subject, body, { signal } = {}) {
         if (!enabled()) throw new ApiError(404, 'not_found', 'There is nothing at this address.');
         if (!subject) throw new ApiError(401, 'auth.required', 'Sign in first');
         const input = request(body);
+        const gone = () => new ApiError(503, 'find.stopped', 'Stopped: the page was left before the link was read.');
+        if (signal && signal.aborted) throw gone();
         const key = `${subject}\n${JSON.stringify(input)}`;
-        if (!inflight.has(key)) inflight.set(key, build(input).finally(() => inflight.delete(key)));
-        return await inflight.get(key);
+        let run = inflight.get(key);
+        if (!run) {
+            const stop = new AbortController();
+            run = { stop, waiting: 0, done: null };
+            const made = run;
+            made.done = build(input, stop.signal).finally(() => { if (inflight.get(key) === made) inflight.delete(key); });
+            inflight.set(key, made);
+        }
+        run.waiting += 1;
+        if (!signal) { try { return await run.done; } finally { run.waiting -= 1; } }
+        let onLeft;
+        const left = new Promise((resolve, reject) => {
+            onLeft = () => {
+                run.waiting -= 1;
+                if (run.waiting === 0) { if (inflight.get(key) === run) inflight.delete(key); run.stop.abort(); }
+                reject(gone());
+            };
+            signal.addEventListener('abort', onLeft, { once: true });
+        });
+        left.catch(() => {});
+        try {
+            return await Promise.race([run.done, left]);
+        } finally {
+            if (!signal.aborted) run.waiting -= 1;
+            signal.removeEventListener('abort', onLeft);
+        }
     }
 
     return { enabled, fill };
