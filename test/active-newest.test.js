@@ -6,6 +6,7 @@
  * count that decorates a page is remembered for DEALS_COUNT_TTL_MS, one count at a time, never a zero after a failure.
  */
 const assert = require('assert');
+const { createDb } = require('openvibe-sdk/db');
 const { testDb } = require('./helpers/db');
 const { boot, check, done } = require('./helpers/boot');
 const { createListings, newestKey, parseNewestKey } = require('../server/domain/listings');
@@ -14,14 +15,26 @@ const configLib = require('../server/config');
 const OFFERS = 1200;
 const COUNT_SQL = /^SELECT COUNT\(\*\) AS n FROM deal_offers WHERE status = 'active'/;
 
+/**
+ * ANALYZE (or VACUUM ANALYZE) as the schema owner, as autovacuum does in production. On PostgreSQL the test's handle is
+ * the DML-only runtime role, for which both are skipped with only a warning: the planner then sees a table it never
+ * measured (reltuples -1) and guesses one row. On PGlite the handle is the owner.
+ */
+async function maintain(t, sql) {
+    if (!t.directUrl) return t.db.query(sql);
+    const owner = createDb({ url: t.directUrl, service: 'deals-test-analyze', max: 1 });
+    try { await owner.query(sql); } finally { await owner.close(); }
+}
+
 /** OFFERS offers, three to a created_at (seq breaks the tie): every tenth expired, every tenth disabled, some merged. */
-async function seed(db, n = OFFERS) {
+async function seed(t, n = OFFERS) {
+    const { db } = t;
     await db.query(`INSERT INTO deal_offers (id, slug, title, url, url_norm, origin, status, created_at, updated_at)
         SELECT 'o'||i, 'o'||i, 'Offer '||i, 'https://shop.example/'||i, 'https://shop.example/'||i, 'import',
                CASE i % 10 WHEN 0 THEN 'expired' WHEN 1 THEN 'disabled' ELSE 'active' END, (i / 3) * 1000, 0
           FROM generate_series(1, ${n}) i`);
     await db.query(`UPDATE deal_offers SET merged_into = 'o2' WHERE seq % 17 = 0 AND id <> 'o2'`);
-    await db.query('ANALYZE deal_offers');
+    await maintain(t, 'ANALYZE deal_offers');
 }
 
 /** The newest list as the rule says it: active, unmerged, created_at then seq, newest first. */
@@ -31,12 +44,13 @@ async function expected(db) {
         .sort((a, b) => Number(b.created_at) - Number(a.created_at) || Number(b.seq) - Number(a.seq)).map((r) => r.id);
 }
 
-const plan = async (db, sql, args) => (await db.prepare(`EXPLAIN ${sql}`).all(...args)).map((r) => r['QUERY PLAN']).join('\n');
+const plan = async (t, sql, args) => (await t.prepare(`EXPLAIN ${sql}`).all(...args)).map((r) => r['QUERY PLAN']).join('\n');
 
 (async () => {
-    const { db } = await testDb();
+    const tdb = await testDb();
+    const { db } = tdb;
     try {
-        await seed(db);
+        await seed(tdb);
         const want = await expected(db);
         assert.ok(want.length > 800, `${want.length} listed offers`);
 
@@ -74,26 +88,28 @@ const plan = async (db, sql, args) => (await db.prepare(`EXPLAIN ${sql}`).all(..
         });
 
         await check('the plans read the index in order: no sort, no scan of the table', async () => {
-            await db.query('SET enable_seqscan = off');
-            try {
-                const first = await plan(db, `SELECT o.* FROM deal_offers o WHERE o.status = 'active' AND o.merged_into IS NULL ORDER BY o.created_at DESC, o.seq DESC LIMIT ? OFFSET ?`, [25, 500]);
+            // SET LOCAL inside one transaction: through PgBouncer (transaction pooling) a bare SET lands on whichever
+            // server connection ran it, not necessarily the one that runs the EXPLAIN after it.
+            const noSeqscan = (fn) => db.tx(async (x) => { await x.query('SET LOCAL enable_seqscan = off'); return fn(x); });
+            await noSeqscan(async (x) => {
+                const first = await plan(x, `SELECT o.* FROM deal_offers o WHERE o.status = 'active' AND o.merged_into IS NULL ORDER BY o.created_at DESC, o.seq DESC LIMIT ? OFFSET ?`, [25, 500]);
                 assert.match(first, /deal_offers_active_newest/, first);
                 assert.doesNotMatch(first, /Sort/, first);
-                const after = await plan(db, `SELECT o.* FROM deal_offers o WHERE o.status = 'active' AND o.merged_into IS NULL AND (o.created_at, o.seq) < (?, ?)
+                const after = await plan(x, `SELECT o.* FROM deal_offers o WHERE o.status = 'active' AND o.merged_into IS NULL AND (o.created_at, o.seq) < (?, ?)
                                  ORDER BY o.created_at DESC, o.seq DESC LIMIT ?`, [200_000, 600, 25]);
                 assert.match(after, /Index (Only )?Scan using deal_offers_active_newest/, after);
                 assert.match(after, /Index Cond: \(ROW\(created_at, seq\) < ROW/, `${after}\n(the key is where the index scan starts)`);
                 assert.doesNotMatch(after, /Sort/, after);
-                // The count stays a walk over every listed row (whichever index the planner likes): it reads no table
-                // rows, and the remembered count below is what keeps it from running on every page. An index-only
-                // count needs the visibility map autovacuum keeps on production.
-                await db.query('VACUUM ANALYZE deal_offers');
-                const count = await plan(db, "SELECT COUNT(*) AS n FROM deal_offers WHERE status = 'active' AND merged_into IS NULL", []);
+            });
+            // The count stays a walk over every listed row (whichever index the planner likes): it reads no table
+            // rows, and the remembered count below is what keeps it from running on every page. An index-only
+            // count needs the visibility map autovacuum keeps on production (VACUUM runs outside a transaction).
+            await maintain(tdb, 'VACUUM ANALYZE deal_offers');
+            await noSeqscan(async (x) => {
+                const count = await plan(x, "SELECT COUNT(*) AS n FROM deal_offers WHERE status = 'active' AND merged_into IS NULL", []);
                 assert.match(count, /Index Only Scan using deal_offers_/, count);
                 assert.doesNotMatch(count, /Seq Scan|Heap Scan/, count);
-            } finally {
-                await db.query('RESET enable_seqscan');
-            }
+            });
         });
 
         await check('the count is shared, remembered for its window, and a failure is never a zero', async () => {
@@ -165,7 +181,7 @@ const plan = async (db, sql, args) => (await db.prepare(`EXPLAIN ${sql}`).all(..
 
     const t = await boot();
     try {
-        await seed(t.ctx.store.db, 80);
+        await seed({ db: t.ctx.store.db }, 80);
         const want = await expected(t.ctx.store.db);
 
         await check('GET /api/v1/offers?sort=new answers next; after=next is the following page', async () => {
