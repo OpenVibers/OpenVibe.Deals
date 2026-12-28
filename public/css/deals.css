@@ -283,3 +283,11 @@ code { overflow-wrap: anywhere; }
   .ov-sel { min-height: 44px !important; }
 }
 .fill-src { overflow-wrap: anywhere; }
+
+/* Shared's server bar prints both the inline optional places and their More menu before
+   its width fitter runs. Keep one representation at first paint, without hiding the active
+   place. Once the fitter puts ovnav-out on More, inline places can show again. Respect its
+   existing out marker in either case, also while the full navbar stylesheet is deferred. */
+.openvibe-navbar[data-ov-hydrate] .openvibe-navbar-links:has(> .ovnav-dd:not(.ovnav-out) > [data-link-id="ovnav-more"]) > .ovnav-mi:not(:has(a.active)),
+.openvibe-navbar[data-ov-hydrate] .openvibe-navbar-links > .ovnav-mi.ovnav-out,
+.openvibe-navbar[data-ov-hydrate] .openvibe-navbar-links > .ovnav-out { display: none; }
