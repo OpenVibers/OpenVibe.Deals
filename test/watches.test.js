@@ -48,6 +48,19 @@ const { sourceItem } = require('./helpers/mocks');
         assert.strictEqual(bad.status, 422, 'a price watch needs its currency');
     });
 
+    await check('a watch that is not saved comes back with everything the person typed', async () => {
+        const form = { kind: 'price_below', query: 'wireless earbuds', product: 'no-such-"product"', max_price: '25.50', currency: 'EUR' };
+        const r = await t.get('/watches', { as: watcher, form });
+        assert.strictEqual(r.status, 404, r.text.slice(0, 300));
+        assert.ok(r.text.includes('No such product'));
+        assert.ok(r.text.includes('<option value="price_below" selected>'), 'the kind stays Price below');
+        assert.ok(r.text.includes('name="query" maxlength="200" value="wireless earbuds"'), 'the keywords stay');
+        assert.ok(r.text.includes('name="product" value="no-such-&quot;product&quot;"'), 'the product stays, escaped');
+        assert.ok(r.text.includes('name="max_price" inputmode="decimal" value="25.50"'), 'the price stays');
+        assert.ok(r.text.includes('placeholder="USD" value="EUR"'), 'the currency stays');
+        assert.strictEqual((await t.ctx.watches.list(watcher.subject)).length, 3, 'nothing was saved');
+    });
+
     await check('a matching new offer notifies the keyword watch once; the price watch stays quiet above its limit', async () => {
         offer = await t.submit(poster, { url: 'https://audio.example/nc700', title: 'Noise cancelling headphones NC700', price: '49.99', currency: 'USD' });
         assert.strictEqual((await matched(w.keyword)).length, 1);

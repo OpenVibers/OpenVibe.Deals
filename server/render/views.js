@@ -509,9 +509,9 @@ ${notice ? html`<p class="notice" role="status">${notice}</p>` : ''}
 <h2 id="add-watch-h">${values.query ? html`Alert me about “${values.query}”` : 'Add a watch'}</h2>
 <label for="w-kind">Kind</label><select id="w-kind" name="kind">${kindOpt('keyword', 'Keywords (notify)')}${kindOpt('price_below', 'Price below (notify)')}${kindOpt('product', 'Product (notify)')}${kindOpt('search', 'Saved search (no notifications)')}</select>
 <label for="w-q">Keywords</label><input id="w-q" name="query" maxlength="200" value="${values.query || ''}">
-<label for="w-p">Product (slug, for product and price watches)</label><input id="w-p" name="product">
-<label for="w-max">Price below</label><input id="w-max" name="max_price" inputmode="decimal">
-<label for="w-cur">Currency</label><input id="w-cur" name="currency" maxlength="3" placeholder="USD">
+<label for="w-p">Product (slug, for product and price watches)</label><input id="w-p" name="product" value="${values.product || ''}">
+<label for="w-max">Price below</label><input id="w-max" name="max_price" inputmode="decimal" value="${values.max_price || ''}">
+<label for="w-cur">Currency</label><input id="w-cur" name="currency" maxlength="3" placeholder="USD" value="${values.currency || ''}">
 <button type="submit">Save</button>
 </form>
 <section aria-labelledby="your-watches-h"><h2 id="your-watches-h">Your watches</h2>

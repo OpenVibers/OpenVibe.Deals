@@ -124,6 +124,32 @@ const views = require('../server/render/views');
             assert.strictEqual((await t.get(`/watches/${next}`)).status, 200, 'the next watch follows the default');
         });
 
+        await check('a default that cannot be saved says so, and leaves both the default and the watches as they were', async () => {
+            const db = t.ctx.store.db;
+            const defaultRow = async () => await db.maybe('SELECT audience FROM deals_share_defaults WHERE subject = $1', [kim.subject]);
+            assert.deepStrictEqual(await defaultRow(), { audience: 'link' });
+            // The second write (apply to all) fails in the database itself.
+            await db.exec(`CREATE FUNCTION deals_test_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN RAISE EXCEPTION 'the shares table refused the update'; END $$`);
+            await db.exec('CREATE TRIGGER deals_test_refuse BEFORE UPDATE ON shares FOR EACH ROW EXECUTE FUNCTION deals_test_refuse()');
+            try {
+                const failed = await t.get('/watches/defaults', { as: kim, form: { csrf: t.csrf(kim), audience: 'private', apply_all: '1' } });
+                assert.strictEqual(failed.status, 500, 'the person is not sent on as if it worked');
+                assert.ok(failed.text.includes('Your setting was not saved'), 'the page says the setting was not saved');
+                assert.ok(failed.text.includes('Who can open a new watch: Anyone with the link'), 'the page shows the setting still in force');
+                assert.deepStrictEqual(await defaultRow(), { audience: 'link' }, 'the default is not saved without its "apply to all"');
+                assert.deepStrictEqual(await audienceRow(id), { audience: 'link' });
+            } finally {
+                await db.exec('DROP TRIGGER deals_test_refuse ON shares');
+                await db.exec('DROP FUNCTION deals_test_refuse()');
+            }
+            const saved = await t.get('/watches/defaults', { as: kim, form: { csrf: t.csrf(kim), audience: 'private', apply_all: '1' } });
+            assert.strictEqual(saved.status, 303, saved.text);
+            assert.deepStrictEqual(await defaultRow(), { audience: 'private' });
+            assert.deepStrictEqual(await audienceRow(id), { audience: 'private' });
+            assert.strictEqual((await t.get(`/watches/${id}`)).status, 404, 'the watch is Only me again');
+        });
+
         await check('deleting a watch takes its share row with it', async () => {
             const gone = await t.get(`/api/v1/watches/${id}`, { method: 'DELETE', as: kim });
             assert.strictEqual(gone.status, 200, gone.text);
