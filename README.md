@@ -92,7 +92,7 @@ the person in `X-OV-Subject`; browsers or apps with a Network user JWT are judge
 
 | Route | Capability |
 |---|---|
-| `GET /offers?sort=hot\|new`, `GET /offers/:id`, `GET /offers/:id/hotness`, `GET /products/:slug`, `GET /stores/:domain` | public |
+| `GET /offers?sort=hot\|new` (`sort=new` answers `next`; `&after=<next>` is the page after it), `GET /offers/:id`, `GET /offers/:id/hotness`, `GET /products/:slug`, `GET /stores/:domain` | public |
 | `POST /offers` | `deals.offer.submit` |
 | `PATCH /offers/:id`, `POST /offers/:id/observations` | `deals.offer.update` |
 | `POST /offers/:id/expire` | `deals.offer.expire` |
