@@ -58,7 +58,10 @@ const excluded = ['tool.example', 'openvibe.pharmacy', '/api/v1/profiles/bob', '
         assert.strictEqual(scripts.length, 1, 'one JSON-LD script');
         const doc = scripts[0];
         assert.strictEqual(doc['@context'], 'https://schema.org', 'served graph carries the Schema.org context (real HTTP response)');
-        assert.strictEqual(doc['@graph'].length, 1);
+        // openvibe-shared 4.562.0: OpenVibe's Organization and the site's WebSite join the one graph, after the set.
+        assert.deepStrictEqual(doc['@graph'].map((n) => n['@type']), ['DefinedTermSet', 'Organization', 'WebSite']);
+        assert.strictEqual(doc['@graph'][1]['@id'], 'https://openvibe.network/#org');
+        assert.deepStrictEqual([doc['@graph'][2]['@id'], doc['@graph'][2].name, doc['@graph'][2].publisher['@id']], ['https://openvibe.deals/#site', 'OpenVibe.Deals', 'https://openvibe.network/#org']);
         const set = doc['@graph'][0];
         assert.strictEqual(set['@type'], 'DefinedTermSet');
         assert.strictEqual(set.hasPart, undefined, 'hasPart is not the DefinedTermSet relation');
