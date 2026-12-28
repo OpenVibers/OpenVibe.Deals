@@ -91,7 +91,7 @@ const { signDelivery, signDeliveryHeaders } = require('openvibe-sdk/events');
     await check('the same link from a person or another item attaches to the existing offer', async () => {
         const dup = await t.get('/submit', { as: alice, form: { url: 'https://coffee.example/espresso?utm_campaign=x#top', title: 'Espresso machine!', price: '229', currency: 'EUR' } });
         assert.strictEqual(dup.status, 303);
-        assert.match(dup.headers.get('location'), /\?duplicate=1$/);
+        assert.match(dup.headers.get('location'), /\?duplicate=1&price=229&currency=EUR#report$/);
         t.sources.put(sourceItem({ id: 'itm_01K5AAAAAAAAAAAAAAAAAAAAA4', sourceKey: 'other-feed', kind: 'article', title: 'Espresso deal', url: 'http://www.coffee.example/espresso', retrievedAt: t.clock.now() }));
         const s = await t.ctx.importer.pull();
         assert.deepStrictEqual(s.outcomes, { attached: 1 });

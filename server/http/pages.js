@@ -42,8 +42,9 @@ const { viewRef } = require('../render/view-ref');
 const { createTermsClient } = require('../clients/terms');
 const glossaryView = require('../render/glossary');
 const { csrfToken, checkCsrf } = require('../auth/forms');
-const { ApiError, iso } = require('../domain/values');
+const { ApiError, iso, parseAmount, parseCurrency } = require('../domain/values');
 const { ttlCache } = require('./ttl-cache');
+const { leftSignal } = require('./errors');
 
 const PER_PAGE = 25;
 class GlossaryUnavailable extends Error {}
@@ -337,7 +338,7 @@ function createPages(ctx) {
     }
 
     /** One public offer, as the route and its Markdown twin (server/agent-pages.js) both render it. */
-    async function offerPage(offer, { viewer = { kind: 'anonymous' }, ov = null, notice = null } = {}) {
+    async function offerPage(offer, { viewer = { kind: 'anonymous' }, ov = null, notice = null, observeValues = null } = {}) {
         const v = await publication.offerView(offer);
         const r = v.root;
         if (r.status === 'disabled') return { status: 410, page: null, removed: r };
@@ -369,7 +370,7 @@ function createPages(ctx) {
                     v, dto: publication.offerDto(v), viewer, csrf: person ? csrfToken(config, viewer) : '', myVote: person ? await votes.mine(viewer.subject, r) : 0,
                     comments: c, mergedComments, canEdit: access.canEdit(viewer, r), isMod,
                     log: isMod ? await offers.moderationLog(r) : null, flags: isMod ? await Promise.all((await flags.forOffer(v.ids)).map(flags.dto)) : null, urls,
-                    notice,
+                    notice, observeValues,
                 }),
             },
         };
@@ -391,6 +392,14 @@ function createPages(ctx) {
         if (!offer) { notFound(req, res); return null; }
         if (offer.merged_into) {
             const root = await reads.root(offer);
+            // A link already posted whose deal was merged before the person followed it: the canonical deal keeps the
+            // notice and the validated typed price, and the hop is private and temporary like the page it leads to.
+            if (!json && req.query.duplicate) {
+                const qs = new URLSearchParams({ duplicate: '1', ...submittedPrice(req.query) }).toString();
+                cacheHeaders(req, res, { cacheable: false });
+                res.redirect(302, `${publication.offerPath(root)}?${qs}#report`);
+                return null;
+            }
             res.set('Cache-Control', cache.htmlHeaders({ maxAge: 300 }));
             res.redirect(301, `${publication.offerPath(root)}${json ? '.json' : ''}`);
             return null;
@@ -407,11 +416,21 @@ function createPages(ctx) {
             if (r.status === 'disabled') return sendJson(req, res, 410, { id: r.id, slug: r.slug, status: 'disabled', reason: r.disabled_reason }, v.decision, { cacheable: false });
             return sendJson(req, res, 200, { offer: publication.offerDto(v) }, v.decision);
         }
-        const notice = req.query.done ? { text: { vote: 'Your vote is recorded.', observe: 'Thanks — your observation is recorded with the time you saw it.', flag: 'Thanks — moderators will look at your report.', expire: 'Marked expired.', comment: 'Comment posted.', moderated: 'Done.' }[req.query.done] || 'Done.' } : null;
-        const out = await offerPage(f.offer, { viewer: req.viewer, ov: req.ov, notice });
+        const duplicate = req.query.duplicate ? submittedPrice(req.query) : null;
+        const notice = duplicate ? { duplicate: true }
+            : req.query.done ? { text: { vote: 'Your vote is recorded.', observe: 'Thanks — your observation is recorded with the time you saw it.', flag: 'Thanks — moderators will look at your report.', expire: 'Marked expired.', comment: 'Comment posted.', moderated: 'Done.' }[req.query.done] || 'Done.' } : null;
+        const out = await offerPage(f.offer, { viewer: req.viewer, ov: req.ov, notice, observeValues: duplicate });
         if (out.status !== 200) return messagePage(req, res, out.status, 'This deal was removed', `Moderators removed this deal${out.removed.disabled_reason ? `: ${out.removed.disabled_reason}` : ''}.`, { href: '/', label: 'Hot deals' });
-        send(req, res, 200, out.page, { cacheable: true });
+        send(req, res, 200, out.page, { cacheable: !duplicate });
     }));
+
+    /** The price a person typed with a link that was already posted: kept only when it parses as a price and a currency. */
+    function submittedPrice(input = {}) {
+        let price = null, currency = null;
+        try { price = parseAmount(typeof input.price === 'string' ? input.price : null, 'price'); } catch { price = null; }
+        try { currency = parseCurrency(typeof input.currency === 'string' ? input.currency : null); } catch { currency = null; }
+        return price && currency ? { price: price.text, currency } : {};
+    }
 
     const back = (req) => `/d/${encodeURIComponent(req.params.slug)}`;
     const ip = (req) => req.ip || null;
@@ -625,11 +644,14 @@ function createPages(ctx) {
         if (!formGuard(req, res, '/submit')) return;
         const b = req.body || {};
         const input = { url: typeof b.url === 'string' ? b.url.slice(0, 2048) : '', image_url: typeof b.image_url === 'string' ? b.image_url.slice(0, 2048) : '' };
+        // The person leaves while it reads: the paid read stops (unless the same person still waits for it).
+        const left = leftSignal(res);
         try {
-            const r = await dealFill.fill(req.viewer.subject, input);
+            const r = await dealFill.fill(req.viewer.subject, input, { signal: left });
             const values = Object.fromEntries(Object.entries(r.fields).map(([k, f]) => [k, f.value]));
             send(req, res, 200, { title: 'Submit a deal', decision: pageDecision('/submit', { indexable: false }), body: views.submitForm({ csrf: csrf(req), values: { ...values, url: r.url || '' }, fill: fillState(input, r) }) });
         } catch (err) {
+            if (left.aborted) return;
             if (!(err instanceof ApiError)) throw err;
             if (err.extra && err.extra.retry_after) res.set('Retry-After', String(err.extra.retry_after));
             send(req, res, err.status, { title: 'Submit a deal', decision: pageDecision('/submit', { indexable: false }), body: views.submitForm({ csrf: csrf(req), values: { url: input.url }, fill: fillState(input, null, err.message) }) });
@@ -653,7 +675,12 @@ function createPages(ctx) {
             res.redirect(303, publication.offerPath(offer));
         } catch (err) {
             if (!(err instanceof ApiError)) throw err;
-            if (err.code === 'offer.duplicate') return res.redirect(303, `${new URL(err.extra.existing.url).pathname}?duplicate=1`);
+            // The deal already here, with what the person typed: its page says so and fills its price form with it.
+            if (err.code === 'offer.duplicate') {
+                const typed = submittedPrice(input);
+                const qs = new URLSearchParams({ duplicate: '1', ...typed }).toString();
+                return res.redirect(303, `${new URL(err.extra.existing.url).pathname}?${qs}#report`);
+            }
             // The product a fill matched stays ticked when the form comes back with an error.
             const kept = input.product_slug ? await catalog.productBySlug(input.product_slug) : null;
             send(req, res, err.status, { title: 'Submit a deal', decision: pageDecision('/submit', { indexable: false }), body: views.submitForm({ csrf: csrf(req), values: b, error: err.message, fill: fillState(), product: kept ? { slug: kept.slug, name: kept.name, url: publication.productPath(kept) } : null }) });
@@ -667,10 +694,19 @@ function createPages(ctx) {
         kind: ['keyword', 'price_below', 'product', 'search'].includes(String(q.kind)) ? String(q.kind) : 'keyword',
         query: typeof q.query === 'string' ? q.query.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 200).replace(/[\uD800-\uDBFF]$/, '') : '',
     });
-    async function watchesPage(req, res, status = 200, { error, notice } = {}) {
+    /** What a person typed into the Add form, kept when it comes back with an error: plain text, bounded. */
+    const postedWatch = (b = {}) => {
+        const text = (v, max) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, '').trim().slice(0, max).replace(/[\uD800-\uDBFF]$/, '') : '');
+        return { ...watchValues(b), product: text(b.product, 200), max_price: text(b.max_price, 20), currency: text(b.currency, 3) };
+    };
+    async function watchesPage(req, res, status = 200, { error, notice, values } = {}) {
         const list = await Promise.all((await watches.list(req.viewer.subject)).map(watches.dto));
-        const defaultAudience = ctx.sharing ? await ctx.sharing.defaultOf(req.viewer.subject).catch(() => 'private') : 'private';
-        send(req, res, status, { title: 'Watches', decision: pageDecision('/watches', { indexable: false }), head: SHARE_HEAD, body: views.watchesPage({ csrf: csrf(req), watches: list, error, notice, urls, values: watchValues(req.query), defaultAudience }) });
+        // A default that cannot be read is not known: null, never "Only me" (the page says it is not known right now).
+        const defaultAudience = ctx.sharing ? await ctx.sharing.defaultOf(req.viewer.subject).catch((err) => {
+            ctx.log.warn('[Deals] the watch default could not be read:', err.message);
+            return null;
+        }) : 'private';
+        send(req, res, status, { title: 'Watches', decision: pageDecision('/watches', { indexable: false }), head: SHARE_HEAD, body: views.watchesPage({ csrf: csrf(req), watches: list, error, notice, urls, values: values || watchValues(req.query), defaultAudience }) });
     }
 
     router.get('/mine', wrap(async (req, res) => {
@@ -702,8 +738,12 @@ function createPages(ctx) {
         if (!formGuard(req, res, '/watches')) return;
         if (ctx.sharing) {
             const audience = ['private', 'people', 'link', 'public'].includes(req.body.audience) ? req.body.audience : 'private';
-            await ctx.sharing.setDefault(req.viewer.subject, audience, { applyAll: String(req.body.apply_all || '') === '1' })
-                .catch((err) => ctx.log.warn('[Deals] the watch default was not saved:', err.message));
+            try {
+                await ctx.sharing.setDefault(req.viewer.subject, audience, { applyAll: String(req.body.apply_all || '') === '1' });
+            } catch (err) {
+                ctx.log.warn('[Deals] the watch default was not saved:', err.message);
+                return await watchesPage(req, res, 500, { error: 'Your setting was not saved, and your watches were not changed. Try again.' });
+            }
         }
         res.redirect(303, '/watches');
     }));
@@ -739,7 +779,7 @@ function createPages(ctx) {
             res.redirect(303, '/watches');
         } catch (err) {
             if (!(err instanceof ApiError)) throw err;
-            await watchesPage(req, res, err.status, { error: err.message });
+            await watchesPage(req, res, err.status, { error: err.message, values: postedWatch(req.body) });
         }
     }));
 

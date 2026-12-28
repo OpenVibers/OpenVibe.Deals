@@ -387,7 +387,7 @@ full list with audiences is under [Grants the Network must hold](#grants-the-net
 | Duplicate offers merge without losing votes or history: a voter on both counts once, all observations and sources kept, 301, tombstone, audit with tallies, unmerge restores exactly, no cycles, moderators only | `test/merge.test.js` |
 | Hotness is server-authoritative and deterministic: worked examples, order independence, recomputation of every snapshot, request fields ignored, new-account weight, shared-`t` ticks | `test/hotness.test.js` |
 | Watches never notify twice for one observation: re-run matcher, replayed import, primary-key guarantee, unknown/other-currency prices, own reports, stale imports, deleted watches, saved searches | `test/watches.test.js` |
-| Filling a deal in from a link or a photo (OpenVibe Find, `DEALS_FIND=on` only): every field with its pages and the values other pages give, the product matched without a new alias, a shoe linked to OpenVibe.Shoes, nothing posted; a double click is one call, two people never share one; a failed, unreadable or late Find is an error, never "nothing found" | `test/deal-fill.test.js` |
+| Filling a deal in from a link or a photo (OpenVibe Find, `DEALS_FIND=on` only): every field with its pages and the values other pages give, the product matched without a new alias, a shoe linked to OpenVibe.Shoes, nothing posted; a double click is one call, two people never share one; a failed, unreadable or late Find is an error, never "nothing found"; each call has a dollar limit (`DEALS_FIND_MAX_USD`, 0.05), and a read everyone who asked for it has left (page or API) is stopped, also when they left before the read began listening | `test/deal-fill.test.js` |
 | Vote abuse controls are server-side: per person / IP hash / offer limits (form and API), own-offer refusal, no raw IPs, `shared_ip` and `covote` ring flags for moderators only, CSRF | `test/abuse.test.js` |
 | Sources imports: mapping as stated, review gate, idempotent replays, revisions, dedupe by link, re-confirmation, removal → disabled + tombstone, signed event wake-up with inbox, honest failure | `test/import.test.js` |
 | Useful without JavaScript: no seed deals, forms with tokens, votes, Community comments (referenced), product/store/search pages, expiry (submitter and stated), moderation (410, feeds, sitemaps, Search, thread hidden), feeds, robots, llms, sitemaps, operations endpoints | `test/pages.test.js` |
@@ -503,9 +503,9 @@ First install (done once; kept for a rebuild):
 Part of the [OpenVibe network](https://openvibe.network). Built in the open by [OpenVibers](https://github.com/OpenVibers).
 
 <!-- versions:start -->
-- openvibe-contracts: v0.511.0
-- openvibe-sdk: v0.258.0
-- openvibe-shared: v4.542.0
+- openvibe-contracts: v0.514.0
+- openvibe-sdk: v0.261.0
+- openvibe-shared: v4.556.0
 - openvibe-publishing: v1.18.0
 <!-- versions:end -->
 

@@ -76,7 +76,7 @@ ${where || via ? html`<p class="meta hm-where">${where}${where && via ? ' · ' :
 function section({ id, title, lede, more, body }) {
     if (!body) return '';
     return html`<section class="hm-sec" aria-labelledby="${id}">
-<div class="hm-head"><h2 id="${id}">${title}</h2>${more ? html`<a class="hm-more" href="${more.href}">${more.label}<span class="sc-go" aria-hidden="true">${raw(ARROW)}</span></a>` : ''}</div>
+<div class="hm-head"><h2 id="${id}">${title}</h2>${more ? html`<a class="hm-more" href="${more.href}"><span class="hm-link-label">${more.label}</span><span class="sc-go" aria-hidden="true">${raw(ARROW)}</span></a>` : ''}</div>
 ${lede ? html`<p class="hm-lede">${lede}</p>` : ''}
 ${raw(String(body))}
 </section>`;

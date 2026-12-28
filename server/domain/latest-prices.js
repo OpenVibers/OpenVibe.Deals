@@ -2,7 +2,9 @@
 
 /** Exact N-1 queries stay as rollout fallbacks and comparison oracles. Under intentionally uses
  * the root's own observations, not the merged group's display variant; source refresh retains
- * ref_id grouping and its removal/status filters. Don't change membership in a performance fix. */
+ * ref_id grouping and its removal/status filters. Both refresh queries skip an item asked about
+ * since the second bound (refresh_checked_at, migration 0023) and ask the never-asked, then the
+ * longest-unasked, first. Don't change membership in a performance fix. */
 const UNDER_OLD = `SELECT o.* FROM deal_offers o JOIN deal_price_observations p ON p.id = (SELECT id FROM deal_price_observations WHERE offer_id = o.id ORDER BY observed_at DESC, seq DESC LIMIT 1)
     WHERE o.status = 'active' AND o.merged_into IS NULL AND p.price_num IS NOT NULL AND p.price_num <= ? AND p.currency = ? AND p.observed_at > ?
     ORDER BY o.created_at DESC, o.seq DESC LIMIT ?`;
@@ -13,12 +15,14 @@ const UNDER_LATEST = `SELECT o.* FROM deal_offers o
 const REFRESH_OLD = `SELECT s.ref_id, MAX(o.observed_at) AS last FROM deal_offer_sources s
     JOIN deal_offers f ON f.id = s.offer_id JOIN deal_price_observations o ON o.source_id = s.id
     WHERE s.kind = 'sources_item' AND s.removed_at IS NULL AND f.status = 'active'
-    GROUP BY s.ref_id HAVING MAX(o.observed_at) < ? ORDER BY last LIMIT ?`;
+    GROUP BY s.ref_id HAVING MAX(o.observed_at) < ? AND MAX(COALESCE(s.refresh_checked_at, 0)) < ?
+    ORDER BY MAX(COALESCE(s.refresh_checked_at, 0)), last, s.ref_id LIMIT ?`;
 const REFRESH_LATEST = `SELECT s.ref_id, MAX(s.latest_observed_at) AS last FROM deal_offer_sources s
     JOIN deal_offers f ON f.id = s.offer_id
     WHERE s.kind = 'sources_item' AND s.removed_at IS NULL AND f.status = 'active'
       AND s.latest_price_ready AND s.latest_observed_at IS NOT NULL
-    GROUP BY s.ref_id HAVING MAX(s.latest_observed_at) < ? ORDER BY last LIMIT ?`;
+    GROUP BY s.ref_id HAVING MAX(s.latest_observed_at) < ? AND MAX(COALESCE(s.refresh_checked_at, 0)) < ?
+    ORDER BY MAX(COALESCE(s.refresh_checked_at, 0)), last, s.ref_id LIMIT ?`;
 const PENDING_OFFERS = 'SELECT EXISTS (SELECT 1 FROM deal_offers WHERE NOT latest_price_ready) AS pending';
 const PENDING_SOURCES = 'SELECT EXISTS (SELECT 1 FROM deal_offer_sources WHERE NOT latest_price_ready) AS pending';
 const DAY = 86_400_000;

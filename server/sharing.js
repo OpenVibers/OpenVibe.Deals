@@ -137,13 +137,17 @@ function createSharing({ db, config, fetchImpl = globalThis.fetch, log = console
         setDefault: async (subject, audience, { applyAll = false } = {}) => {
             if (!subject) return false;
             const want = AUDIENCES.includes(audience) ? audience : DEFAULT_AUDIENCE;
-            await db.exec(`INSERT INTO deals_share_defaults (subject, audience, updated_at) VALUES ($1, $2, now())
-                ON CONFLICT (subject) DO UPDATE SET audience = excluded.audience, updated_at = now()`, [String(subject), want]);
-            if (applyAll) {
-                await db.exec(`UPDATE shares SET audience = $1, revision = revision + 1
-                    WHERE service = $2 AND kind = $3 AND owner_subject->>'id' = $4 AND owner_subject->>'type' = 'user'`,
-                    [want, SERVICE, KIND, String(subject)]);
-            }
+            // One transaction: the default and "apply to all" are saved together or not at all, so the page never
+            // shows a new default while the existing watches keep the old audience.
+            await db.tx(async (t) => {
+                await t.exec(`INSERT INTO deals_share_defaults (subject, audience, updated_at) VALUES ($1, $2, now())
+                    ON CONFLICT (subject) DO UPDATE SET audience = excluded.audience, updated_at = now()`, [String(subject), want]);
+                if (applyAll) {
+                    await t.exec(`UPDATE shares SET audience = $1, revision = revision + 1
+                        WHERE service = $2 AND kind = $3 AND owner_subject->>'id' = $4 AND owner_subject->>'type' = 'user'`,
+                        [want, SERVICE, KIND, String(subject)]);
+                }
+            });
             return true;
         },
         /** The uniform API's describe(ref): what the watch is, its page, and only the audiences a watch may use. */

@@ -333,7 +333,16 @@ function comments(c) {
     return html`${list.length ? html`<ol class="comment-list">${list.map((x) => html`<li class="comment"><p class="meta">${x.display_name || 'A member'} · ${x.created_at ? timeEl(Date.parse(x.created_at)) : ''}</p><p>${x.message}</p></li>`)}</ol>` : html`<p class="empty">No comments yet.</p>`}`;
 }
 
-function offerPage({ v, dto, viewer, csrf, myVote, comments: c, mergedComments, canEdit, isMod, notice, log, flags, urls, sourceLinks }) {
+/** After a submit whose link was already posted: this is that deal, what was typed was not saved, and where a price goes now. */
+function duplicateNotice(r, { signedIn, typed }) {
+    const said = typed && typed.price ? html` (${typed.price} ${typed.currency})` : '';
+    const lead = html`This link was already posted, so this is its deal. Your title and price${said} were not saved.`;
+    if (!signedIn) return lead;
+    if (r.status === 'expired') return html`${lead} The deal has expired: a price you report below is kept in its history, but only a moderator can bring the deal back. If it is on sale again, tell them with "Report a problem".`;
+    return html`${lead} If the shop shows that price now, <a href="#report">report it below</a>.`;
+}
+
+function offerPage({ v, dto, viewer, csrf, myVote, comments: c, mergedComments, canEdit, isMod, notice, log, flags, urls, sourceLinks, observeValues }) {
     const r = v.root;
     const signedIn = viewer.kind === 'user' && viewer.subject;
     const own = Boolean(signedIn && [r, ...v.members].some((o) => o.submitted_by === viewer.subject));
@@ -348,7 +357,7 @@ function offerPage({ v, dto, viewer, csrf, myVote, comments: c, mergedComments, 
 <button name="value" value="down"${myVote === -1 ? raw(' aria-pressed="true"') : ''}>▼ Cold</button>
 ${myVote ? html`<button name="value" value="remove">Remove my vote</button>` : ''}</form>`) : html`<p class="meta"><a href="/auth/login?next=${encodeURIComponent(urls.offerPath(r))}">Sign in</a> to vote, report a price or comment.</p>`;
     return html`${raw(breadcrumbsHtml(crumbs))}
-${notice ? html`<p class="notice${notice.error ? ' error' : ''}" role="status">${notice.text}</p>` : ''}
+${notice ? html`<p class="notice${notice.error ? ' error' : ''}" role="status">${notice.duplicate ? duplicateNotice(r, { signedIn, typed: observeValues }) : notice.text}</p>` : ''}
 <article class="deal" data-offer="${r.id}">
 <h1>${r.title} ${statusBadge(r)}</h1>
 ${attributionLine(v.attribution)}
@@ -379,10 +388,10 @@ ${observationTable(v, urls)}
 <h2 id="sources">Sources</h2>
 <ul class="sources">${v.sources.map((s) => html`<li>${s.kind === 'sources_item' ? html`From ${v.store ? (v.store.name || v.store.domain) : 'a store page'}${safeHref(s.url) ? html` (<a href="${safeHref(s.url)}" rel="nofollow noopener">the original page</a>)` : ''}${s.retrieved_at ? html`, read ${timeEl(s.retrieved_at)}` : ''}<details class="meta-more"><summary>Source details</summary><p class="meta">OpenVibe.Sources item <code>${s.ref_id}</code> from <code>${s.source_key || 'a source'}</code>${s.license_note ? html` · ${s.license_note}` : ''}</p></details>` : s.kind === 'submission' ? html`Submitted by a member ${timeEl(s.created_at)}` : html`Observations reported by a member`}${s.removed_at ? html` <span class="badge expired">removed: ${s.removed_reason}</span>` : ''}${s.offer_id !== r.id ? html` <span class="meta">(merged listing)</span>` : ''}</li>`)}</ul>
 ${v.members.length ? html`<h2>Merged listings</h2><ul>${v.members.map((m) => html`<li>${m.title} <span class="meta">(<code>${m.slug}</code>, merged ${timeEl(m.merged_at)})</span></li>`)}</ul>` : ''}
-${signedIn && r.status !== 'disabled' ? html`<details class="card"><summary>Report what the deal page says now</summary>
+${signedIn && r.status !== 'disabled' ? html`<details class="card" id="report"${observeValues ? raw(' open') : ''}><summary>Report what the deal page says now</summary>
 <form method="post" action="${urls.offerPath(r)}/observe">${csrfField(csrf)}
-<label for="o-price">Price</label><input id="o-price" name="price" inputmode="decimal" placeholder="19.99">
-<label for="o-currency">Currency</label><input id="o-currency" name="currency" maxlength="3" placeholder="USD">
+<label for="o-price">Price</label><input id="o-price" name="price" inputmode="decimal" placeholder="19.99" value="${(observeValues && observeValues.price) || ''}">
+<label for="o-currency">Currency</label><input id="o-currency" name="currency" maxlength="3" placeholder="USD" value="${(observeValues && observeValues.currency) || ''}">
 <label for="o-shipping">Shipping</label><input id="o-shipping" name="shipping" inputmode="decimal">
 <label for="o-avail">Availability</label><select id="o-avail" name="availability"><option value="">not stated</option>${AVAILABILITY.map((a) => html`<option value="${a}">${AVAILABILITY_LABEL[a]}</option>`)}</select>
 <label for="o-cond">Condition</label><select id="o-cond" name="condition"><option value="">not stated</option>${CONDITIONS.map((c2) => html`<option>${c2}</option>`)}</select>
@@ -492,8 +501,14 @@ function watchesPage({ csrf, watches, error, notice, urls, values = {}, defaultA
     // Arriving from a shop's "Alert me" (/watches?kind=keyword&query=zappos.com): the form says so, filled in.
     const kindOpt = (k, label) => html`<option value="${k}"${values.kind === k ? raw(' selected') : ''}>${label}</option>`;
     const audienceText = { private: 'Only me', people: 'Specific people', link: 'Anyone with the link', public: 'Everyone' };
-    const defaultOptions = ['private', 'people', 'link']
-        .map((a) => html`<option value="${a}"${a === defaultAudience ? raw(' selected') : ''}>${audienceText[a]}</option>`);
+    // A default that could not be read is not known: the page says so, preselects nothing and asks for a choice, so
+    // it never shows "Only me" (or any setting) that was not confirmed.
+    const known = Object.prototype.hasOwnProperty.call(audienceText, defaultAudience);
+    const defaultOptions = [
+        known ? '' : html`<option value="" selected disabled>Not known right now: choose one</option>`,
+        ...['private', 'people', 'link']
+            .map((a) => html`<option value="${a}"${a === defaultAudience ? raw(' selected') : ''}>${audienceText[a]}</option>`),
+    ];
     // 12-12 (UI note #644, Codex at 390 px: the privacy defaults filled the first screen and the Add form began below the
     // fold): what people come for first (Add), then their watches, then who can open new ones, folded.
     const listed = watches.length ? html`<ul class="watches">${watches.map((w) => html`<li><strong><a href="/watches/${w.id}">${w.kind === 'search' ? 'Saved search' : w.kind === 'price_below' ? 'Price below' : w.kind === 'product' ? 'Product' : 'Keywords'}</a></strong>:
@@ -509,16 +524,16 @@ ${notice ? html`<p class="notice" role="status">${notice}</p>` : ''}
 <h2 id="add-watch-h">${values.query ? html`Alert me about “${values.query}”` : 'Add a watch'}</h2>
 <label for="w-kind">Kind</label><select id="w-kind" name="kind">${kindOpt('keyword', 'Keywords (notify)')}${kindOpt('price_below', 'Price below (notify)')}${kindOpt('product', 'Product (notify)')}${kindOpt('search', 'Saved search (no notifications)')}</select>
 <label for="w-q">Keywords</label><input id="w-q" name="query" maxlength="200" value="${values.query || ''}">
-<label for="w-p">Product (slug, for product and price watches)</label><input id="w-p" name="product">
-<label for="w-max">Price below</label><input id="w-max" name="max_price" inputmode="decimal">
-<label for="w-cur">Currency</label><input id="w-cur" name="currency" maxlength="3" placeholder="USD">
+<label for="w-p">Product (slug, for product and price watches)</label><input id="w-p" name="product" value="${values.product || ''}">
+<label for="w-max">Price below</label><input id="w-max" name="max_price" inputmode="decimal" value="${values.max_price || ''}">
+<label for="w-cur">Currency</label><input id="w-cur" name="currency" maxlength="3" placeholder="USD" value="${values.currency || ''}">
 <button type="submit">Save</button>
 </form>
 <section aria-labelledby="your-watches-h"><h2 id="your-watches-h">Your watches</h2>
 ${listed}</section>
-<details class="card watch-defaults"><summary><h2 id="new-watch-h">Who can open a new watch: ${audienceText[defaultAudience] || 'Only me'}</h2></summary>
+<details class="card watch-defaults"><summary><h2 id="new-watch-h">Who can open a new watch: ${known ? audienceText[defaultAudience] : 'not known right now'}</h2></summary>
 <form method="post" action="/watches/defaults" class="inline">${csrfField(csrf)}
-<label>Who can open a new watch <select name="audience">${defaultOptions}</select></label>
+<label>Who can open a new watch <select name="audience"${known ? '' : raw(' required')}>${defaultOptions}</select></label>
 <label><input type="checkbox" name="apply_all" value="1"> Apply to all my existing watches</label>
 <button type="submit">Save</button></form>
 <p class="muted">A watch's Share button changes just that one. Your watches are never listed; a shared watch is readable only by whoever holds the link or the people you add.</p></details>
