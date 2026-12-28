@@ -58,7 +58,8 @@ const excluded = ['tool.example', 'openvibe.pharmacy', '/api/v1/profiles/bob', '
         assert.strictEqual(scripts.length, 1, 'one JSON-LD script');
         const doc = scripts[0];
         assert.strictEqual(doc['@context'], 'https://schema.org', 'served graph carries the Schema.org context (real HTTP response)');
-        assert.strictEqual(doc['@graph'].length, 1);
+        // The page's own node first, then the two every public page carries (openvibe-shared/seo): the site and the organisation.
+        assert.deepStrictEqual(doc['@graph'].map((n) => n['@type']), ['DefinedTermSet', 'Organization', 'WebSite']);
         const set = doc['@graph'][0];
         assert.strictEqual(set['@type'], 'DefinedTermSet');
         assert.strictEqual(set.hasPart, undefined, 'hasPart is not the DefinedTermSet relation');

@@ -64,8 +64,10 @@ const { boot, check, done, robotsOf, jsonLd, HOUR } = require('./helpers/boot');
         assert.strictEqual(r.status, 200);
         for (const re of [/Mini drone with camera/, /79.00 USD/, /\+ 4.99 USD shipping/, /Price history/, /Submitted by a member/, /Gadgets Inc/, /<strong>mini<\/strong>/, /\.json"/, /Sign in<\/a> to vote/]) assert.match(r.text, re);
         assert.match(r.text, /rel="nofollow noopener ugc"/);
+        // The page's own two nodes first; after them the two every public page carries (openvibe-shared/seo):
+        // the site the page belongs to and the organisation that site is part of.
         const types = jsonLd(r.text).map((x) => x['@type']);
-        assert.deepStrictEqual(types, ['Product', 'BreadcrumbList']);
+        assert.deepStrictEqual(types, ['Product', 'BreadcrumbList', 'Organization', 'WebSite']);
         const ld = jsonLd(r.text)[0].offers[0];
         assert.deepStrictEqual([ld.price, ld.priceCurrency, ld.itemCondition, ld.seller.name], [79, 'USD', 'https://schema.org/NewCondition', 'Gadgets Inc']);
         assert.strictEqual(ld.shippingDetails.shippingRate.value, '4.99');
