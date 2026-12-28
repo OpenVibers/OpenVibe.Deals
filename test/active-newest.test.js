@@ -34,7 +34,60 @@ async function seed(t, n = OFFERS) {
                CASE i % 10 WHEN 0 THEN 'expired' WHEN 1 THEN 'disabled' ELSE 'active' END, (i / 3) * 1000, 0
           FROM generate_series(1, ${n}) i`);
     await db.query(`UPDATE deal_offers SET merged_into = 'o2' WHERE seq % 17 = 0 AND id <> 'o2'`);
+}
+
+/**
+ * The plans are read on a table shaped like production's (12-28: about 1,200 new offers a day, so some 200,000 after
+ * half a year): only the last LIVE_DAYS days are mostly listed, an older offer is expired but one in ten, one in 33
+ * is disabled, one in 97 merged, which leaves about a sixth of the table listed. ROWS keeps that shape at 144 a day:
+ * 24,000 rows stay under the 30,000 ANALYZE samples (default_statistics_target 100), so it reads every row and the
+ * planner gets the same numbers on every run, on PGlite and on PostgreSQL. (At 200,000 rows and 1,200 a day the
+ * same plans hold, 12-28.)
+ */
+const ROWS = 24_000;
+const PER_DAY = 144;
+const LIVE_DAYS = 14;
+async function seedProduction(t) {
+    await t.db.query(`INSERT INTO deal_offers (id, slug, title, url, url_norm, origin, status, created_at, updated_at)
+        SELECT 'o'||i, 'o'||i, 'Offer '||i, 'https://shop.example/'||i, 'https://shop.example/'||i, 'import',
+               CASE WHEN i % 33 = 0 THEN 'disabled' WHEN (${ROWS} - i) / ${PER_DAY} >= ${LIVE_DAYS} AND i % 10 <> 0 THEN 'expired' ELSE 'active' END,
+               1700000000000 + i::bigint * ${86_400_000 / PER_DAY}, 0
+          FROM generate_series(1, ${ROWS}) i`);
+    await t.db.query(`UPDATE deal_offers SET merged_into = 'o2' WHERE seq % 97 = 0 AND id <> 'o2'`);
     await maintain(t, 'ANALYZE deal_offers');
+}
+
+/**
+ * A plan as its nodes, each with the node types above it (EXPLAIN FORMAT JSON, COSTS OFF): a check names the node
+ * that matters (which index, what sits above it) and never reads a cost or an exact shape.
+ */
+async function planOf(db, sql, args) {
+    const raw = Object.values(await db.prepare(`EXPLAIN (FORMAT JSON, COSTS OFF) ${sql}`).get(...args))[0];
+    const nodes = [];
+    const walk = (node, above) => { nodes.push({ node, above }); (node.Plans || []).forEach((c) => walk(c, [...above, node['Node Type']])); };
+    walk((typeof raw === 'string' ? JSON.parse(raw) : raw)[0].Plan, []);
+    nodes.text = nodes.map(({ node, above }) => `${'  '.repeat(above.length)}${node['Node Type']}${node['Index Name'] ? ` using ${node['Index Name']}` : ''}`
+        + `${node['Relation Name'] ? ` on ${node['Relation Name']}` : ''}${node['Index Cond'] ? `  [${node['Index Cond']}]` : ''}`).join('\n');
+    return nodes;
+}
+
+/** deal_offers is read once, by an index scan of `index`, and nothing sorts: the rows come in the index's order. */
+function readsInOrder(nodes, index) {
+    const scans = nodes.filter(({ node }) => node['Relation Name'] === 'deal_offers');
+    assert.strictEqual(scans.length, 1, `one read of deal_offers\n${nodes.text}`);
+    const [{ node }] = scans;
+    assert.match(node['Node Type'], /^Index (Only )?Scan$/, `an index scan\n${nodes.text}`);
+    assert.strictEqual(node['Index Name'], index, nodes.text);
+    assert.ok(!nodes.some(({ node: n }) => /Sort/.test(n['Node Type'])), `no sort\n${nodes.text}`);
+    return node;
+}
+
+/** The SQL a listings call runs: the query itself, not a copy of it. */
+function recording(db) {
+    const seen = [];
+    const wrap = (sql, st) => Object.fromEntries(['all', 'get', 'run'].filter((m) => typeof st[m] === 'function')
+        .map((m) => [m, (...a) => { seen.push(sql); return st[m](...a); }]));
+    return { db: { ...db, prepare: (sql) => wrap(sql, db.prepare(sql)) }, last: () => seen[seen.length - 1] };
 }
 
 /** The newest list as the rule says it: active, unmerged, created_at then seq, newest first. */
@@ -43,8 +96,6 @@ async function expected(db) {
     return all.filter((r) => r.status === 'active' && r.merged_into == null)
         .sort((a, b) => Number(b.created_at) - Number(a.created_at) || Number(b.seq) - Number(a.seq)).map((r) => r.id);
 }
-
-const plan = async (t, sql, args) => (await t.prepare(`EXPLAIN ${sql}`).all(...args)).map((r) => r['QUERY PLAN']).join('\n');
 
 (async () => {
     const tdb = await testDb();
@@ -88,28 +139,33 @@ const plan = async (t, sql, args) => (await t.prepare(`EXPLAIN ${sql}`).all(...a
         });
 
         await check('the plans read the index in order: no sort, no scan of the table', async () => {
-            // SET LOCAL inside one transaction: through PgBouncer (transaction pooling) a bare SET lands on whichever
-            // server connection ran it, not necessarily the one that runs the EXPLAIN after it.
-            const noSeqscan = (fn) => db.tx(async (x) => { await x.query('SET LOCAL enable_seqscan = off'); return fn(x); });
-            await noSeqscan(async (x) => {
-                const first = await plan(x, `SELECT o.* FROM deal_offers o WHERE o.status = 'active' AND o.merged_into IS NULL ORDER BY o.created_at DESC, o.seq DESC LIMIT ? OFFSET ?`, [25, 500]);
-                assert.match(first, /deal_offers_active_newest/, first);
-                assert.doesNotMatch(first, /Sort/, first);
-                const after = await plan(x, `SELECT o.* FROM deal_offers o WHERE o.status = 'active' AND o.merged_into IS NULL AND (o.created_at, o.seq) < (?, ?)
-                                 ORDER BY o.created_at DESC, o.seq DESC LIMIT ?`, [200_000, 600, 25]);
-                assert.match(after, /Index (Only )?Scan using deal_offers_active_newest/, after);
-                assert.match(after, /Index Cond: \(ROW\(created_at, seq\) < ROW/, `${after}\n(the key is where the index scan starts)`);
-                assert.doesNotMatch(after, /Sort/, after);
-            });
-            // The count stays a walk over every listed row (whichever index the planner likes): it reads no table
-            // rows, and the remembered count below is what keeps it from running on every page. An index-only
-            // count needs the visibility map autovacuum keeps on production (VACUUM runs outside a transaction).
-            await maintain(tdb, 'VACUUM ANALYZE deal_offers');
-            await noSeqscan(async (x) => {
-                const count = await plan(x, "SELECT COUNT(*) AS n FROM deal_offers WHERE status = 'active' AND merged_into IS NULL", []);
-                assert.match(count, /Index Only Scan using deal_offers_/, count);
-                assert.doesNotMatch(count, /Seq Scan|Heap Scan/, count);
-            });
+            const prod = await testDb();
+            try {
+                await seedProduction(prod);
+                const rec = recording(prod.db);
+                const listings = createListings({ store: { db: rec.db } });
+                // The newest list as the planner chooses it, nothing switched off: page 1, page 21, and a page after a key.
+                for (const offset of [0, 500]) {
+                    await listings.newest(25, offset);
+                    readsInOrder(await planOf(prod.db, rec.last(), [25, offset]), 'deal_offers_active_newest');
+                }
+                const [deep] = await listings.newest(1, 3000);
+                const key = parseNewestKey(newestKey(deep));
+                await listings.newestAfter(key, 25);
+                const after = await planOf(prod.db, rec.last(), [key.createdAt, key.seq, 25]);
+                const scan = readsInOrder(after, 'deal_offers_active_newest');
+                assert.match(scan['Index Cond'] || '', /^\(ROW\(created_at, seq\) < ROW\(/, `the key is where the index scan starts\n${after.text}`);
+                // The count walks every listed row through an index that holds only listed rows, or leads with status and
+                // merged_into; whether it reads that index alone or with the table (index only, or bitmap) is up to
+                // the visibility map, not this code, so the check does not ask.
+                await listings.countActive();
+                const count = await planOf(prod.db, rec.last(), []);
+                const used = count.filter(({ node }) => node['Index Name']).map(({ node }) => node['Index Name']);
+                assert.ok(used.length > 0 && used.every((i) => ['deal_offers_active_newest', 'deal_offers_listing'].includes(i)), `the count reads a listing index\n${count.text}`);
+                assert.ok(!count.some(({ node }) => node['Node Type'] === 'Seq Scan'), `no read of the whole table\n${count.text}`);
+            } finally {
+                await prod.close();
+            }
         });
 
         await check('the count is shared, remembered for its window, and a failure is never a zero', async () => {
