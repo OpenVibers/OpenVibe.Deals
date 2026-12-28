@@ -80,6 +80,24 @@ const field = (page, name) => ([...page.matchAll(new RegExp(`name="${name}"[^>]*
         assert.deepStrictEqual(seen, [0.02, 0.02]);
     });
 
+    await check('a response already closed and unfinished when asked counts as left; open, finished or closed later behave', async () => {
+        const { EventEmitter } = require('events');
+        const { leftSignal } = require('../server/http/errors');
+        const res = (state) => Object.assign(new EventEmitter(), { closed: false, destroyed: false, writableFinished: false }, state);
+        assert.strictEqual(leftSignal(res({ destroyed: true })).aborted, true, 'destroyed before the listener attached');
+        assert.strictEqual(leftSignal(res({ closed: true })).aborted, true, 'closed before the listener attached');
+        assert.strictEqual(leftSignal(res({ closed: true, destroyed: true, writableFinished: true })).aborted, false, 'answered, then closed');
+        const open = res();
+        const s = leftSignal(open);
+        assert.strictEqual(s.aborted, false, 'still open');
+        open.closed = true; open.emit('close');
+        assert.strictEqual(s.aborted, true, 'closed after it attached');
+        const done = res();
+        const d = leftSignal(done);
+        done.writableFinished = true; done.closed = true; done.emit('close');
+        assert.strictEqual(d.aborted, false, 'finished, then closed');
+    });
+
     // Fills are capped at 6 a minute per person: each check starts a new minute.
     let limitsAt = Date.now();
     const t = await boot({ find, env: { DEALS_FIND: 'on', DEALS_FIND_TIMEOUT_MS: '1000' }, limitsNow: () => limitsAt });

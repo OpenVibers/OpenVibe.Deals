@@ -36,10 +36,17 @@ function privateNoStore(res) {
     res.vary('Authorization');
 }
 
-/** A signal that aborts when the response's connection closes before the answer was sent (the person left). */
+/**
+ * A signal that aborts when the response's connection closes before the answer was sent (the person left).
+ * A caller can ask after the close already happened (it awaited something first): a response already closed or
+ * destroyed and not finished is a person who left, so the signal starts aborted rather than waiting for a close
+ * that will not come again.
+ */
 function leftSignal(res) {
     const ac = new AbortController();
-    res.on('close', () => { if (!res.writableFinished) ac.abort(); });
+    const left = () => { if (!res.writableFinished && !ac.signal.aborted) ac.abort(); };
+    if (res.closed || res.destroyed) left();
+    else res.on('close', left);
     return ac.signal;
 }
 
