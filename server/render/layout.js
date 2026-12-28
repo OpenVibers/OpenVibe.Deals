@@ -145,9 +145,9 @@ function renderPage(o) {
         }) : '',
         bodyClass: o.bodyClass,
     });
-    const printed = typeof frame.finishDocument === 'function'
-        ? frame.finishDocument(document, { name: SITE_NAME, service: 'deals', home: '/', url: o.canonical || o.config.baseUrl + (o.path || '/'), navbar: nav })
-        : document;
+    // The finished bar is in the first paint (openvibe-shared 4.548.0+ frame.finishDocument; the pin is 4.556.0): the mark, the places and
+    // their icons drawn, ready to hydrate, with the no-JavaScript list beside it. No silent fallback to the old text bar.
+    const printed = frame.finishDocument(document, { name: SITE_NAME, service: 'deals', home: '/', url: o.canonical || o.config.baseUrl + (o.path || '/'), navbar: nav });
     return withViewOpen(printed, o.viewOpen);
 }
 
