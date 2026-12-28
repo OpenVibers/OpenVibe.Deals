@@ -92,7 +92,7 @@ the person in `X-OV-Subject`; browsers or apps with a Network user JWT are judge
 
 | Route | Capability |
 |---|---|
-| `GET /offers?sort=hot\|new`, `GET /offers/:id`, `GET /offers/:id/hotness`, `GET /products/:slug`, `GET /stores/:domain` | public |
+| `GET /offers?sort=hot\|new` (`sort=new` answers `next`; `&after=<next>` is the page after it), `GET /offers/:id`, `GET /offers/:id/hotness`, `GET /products/:slug`, `GET /stores/:domain` | public |
 | `POST /offers` | `deals.offer.submit` |
 | `PATCH /offers/:id`, `POST /offers/:id/observations` | `deals.offer.update` |
 | `POST /offers/:id/expire` | `deals.offer.expire` |
@@ -503,9 +503,9 @@ First install (done once; kept for a rebuild):
 Part of the [OpenVibe network](https://openvibe.network). Built in the open by [OpenVibers](https://github.com/OpenVibers).
 
 <!-- versions:start -->
-- openvibe-contracts: v0.515.0
-- openvibe-sdk: v0.261.0
-- openvibe-shared: v4.556.0
+- openvibe-contracts: v0.517.0
+- openvibe-sdk: v0.262.0
+- openvibe-shared: v4.561.0
 - openvibe-publishing: v1.18.0
 <!-- versions:end -->
 

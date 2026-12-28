@@ -5,7 +5,7 @@
  * capability per route, acting for the person in X-OV-Subject) and for browsers or apps with a
  * Network user JWT (judged by the domain: signed in, submitter, moderator). Errors are problem+json.
  *
- *   GET    /offers?sort=hot|new&page=              public
+ *   GET    /offers?sort=hot|new&page=              public; sort=new answers next, and &after=<next> is the page after it
  *   GET    /offers/:id                             public (id or slug; a merged id answers with its canonical offer)
  *   GET    /offers/:id/hotness                     public: the latest snapshot, its inputs and a recomputation
  *   POST   /offers                                 deals.offer.submit     (X-OV-Origin: ai → text held for review)
@@ -32,6 +32,7 @@ const express = require('express');
 const { run, jsonBody, privateNoStore, ApiError, leftSignal } = require('./errors');
 const { guard } = require('../auth/viewer');
 const { iso } = require('../domain/values');
+const { newestKey, parseNewestKey } = require('../domain/listings');
 
 // A browser extension calling the API (its Origin is a *-extension:// scheme). DealNews' feed terms
 // forbid their feed's content inside a browser extension, so such a caller is served without any
@@ -80,13 +81,22 @@ function createApi(ctx) {
 
     // ── offers ──────────────────────────────────────────────
 
+    // sort=new also answers `next`, the last row's key: ?sort=new&after=<next> is the following page, read from that
+    // key instead of past every earlier row (page=N stays for hot, and for readers who keep using it).
     router.get('/offers', run(async (req) => {
-        const page = Math.max(1, parseInt(req.query.page, 10) || 1);
         const per = 25;
-        const rows = req.query.sort === 'new' ? await listings.newest(per, (page - 1) * per) : await listings.hot(per, (page - 1) * per);
+        const isNew = req.query.sort === 'new';
+        const hasAfter = req.query.after !== undefined;
+        const after = hasAfter ? parseNewestKey(req.query.after) : null;
+        if (hasAfter && (!isNew || !after)) throw new ApiError(422, 'request.invalid', 'after works with sort=new and takes the next value of the page before');
+        const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+        const rows = after ? await listings.newestAfter(after, per)
+            : isNew ? await listings.newest(per, (page - 1) * per) : await listings.hot(per, (page - 1) * per);
         const views = await publication.offerViews(rows);
         const visible = fromExtension(req) ? views.filter((v) => !v.extensionExcluded) : views;
-        return { sort: req.query.sort === 'new' ? 'new' : 'hot', page, total: await listings.countActive(), offers: visible.map((v) => publication.offerDto(v)) };
+        const next = isNew && rows.length === per ? newestKey(rows[rows.length - 1]) : undefined;
+        return { sort: isNew ? 'new' : 'hot', ...(after ? { after: req.query.after } : { page }), ...(isNew ? { next: next || null } : {}),
+            total: await listings.countActive(), offers: visible.map((v) => publication.offerDto(v)) };
     }));
 
     // Search as JSON (11-18, plan §L.1: openvibe.markets searches across Deals' offers first): the same words, the same
