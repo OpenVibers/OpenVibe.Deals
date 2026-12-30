@@ -422,7 +422,7 @@ ${r.title ? (elsewhere ? raw(elsewhere) : html`<section class="dl-related" data-
 </article>`;
 }
 
-function productPage({ pv, urls }) {
+function productPage({ pv, urls, elsewhere = '' }) {
     const p = pv.product;
     // The same public-offer rule and one ref as the cards. Shared fills the count, eye and its spoken views label.
     const rows = pv.offers.map((v) => html`<tr role="row"${viewAttr(v.root)}>
@@ -441,6 +441,7 @@ ${p.description ? html`<p>${p.description}</p>` : ''}
 ${pv.offers.length ? html`<table class="compare" role="table"><caption>Each price is the latest observation of that offer, with its time. Fresh prices with a stated amount come first; stale, unknown and expired ones follow and are never ranked as if they were current.</caption>
 <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader" class="compare-offer">Offer</th><th scope="col" role="columnheader" class="compare-store">Store</th><th scope="col" role="columnheader" class="compare-views" aria-label="Times seen">Views</th><th scope="col" role="columnheader" class="compare-price">Latest price</th><th scope="col" role="columnheader" class="compare-observed">Observed</th><th scope="col" role="columnheader" class="compare-freshness">Freshness</th></tr></thead><tbody role="rowgroup">${rows}</tbody></table>` : html`<p class="empty">No offers for this product yet.</p>`}
 ${pv.aliases.length ? html`<h2>Also known as</h2><ul class="aliases">${pv.aliases.map((a) => html`<li>${a.kind}: <code>${a.value}</code></li>`)}</ul>` : ''}
+${p.name ? (elsewhere ? raw(elsewhere) : html`<section class="dl-related" data-ov-related data-q="${p.name}" data-site="openvibe.deals" data-limit="6"></section>`) : ''}
 <p class="meta"><a href="${urls.productPath(p)}.json">This product as JSON</a></p>`;
 }
 

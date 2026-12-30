@@ -70,6 +70,7 @@ const ROWS = [
                 assert.ok(!section[0].includes('href="https://openvibe.deals'), 'never a card for this site');
                 assert.ok(!section[0].includes('token='), 'never a link carrying a secret');
                 assert.ok(!r.text.includes('class="dl-related"'), 'the empty place the browser used to fill is gone');
+                assert.strictEqual((r.text.match(/data-ov-related/g) || []).length, 1, 'one place for the relatives, not two');
                 assert.match(r.text, /<link id="ov-related-css" rel="stylesheet" href="[^"]*\/shared\/ov-related\.css/);
                 assert.ok(asked.some((u) => u.startsWith('https://openvibe.network/api/frame/query?q=' + q)), 'the rows come from the public Search Fabric');
                 const problems = audit.page(r.text, { url: 'https://openvibe.deals' + path, type: kind === 'deal' ? 'product' : 'page' }).problems.map((p) => p.code);
@@ -86,6 +87,30 @@ const ROWS = [
             assert.ok(!r.text.includes('data-ov-ssr') && !r.text.includes('class="ovrl"'), 'no empty section');
             assert.match(r.text, /<section class="dl-related" data-ov-related data-q="Steel kettle"/, 'the browser still has its place');
         });
+
+        // A product with one offer, either way Search answers: its heading and its offer stay, and exactly one place for
+        // the relatives is printed: the server's rows when there are some, else the empty place the browser fills.
+        for (const [answer, results] of [['no rows', []], ['rows', ROWS]]) {
+            await check('product-empty-related-browser-place: a product with one offer and ' + answer + ' from Search keeps one place for its relatives', async () => {
+                const name = 'Cordless hand vacuum ' + (results.length ? 'with rows' : 'without rows');
+                const offer = await t.submit(alice, { url: 'https://gadgets.example/vacuum-' + results.length, title: name + ' deal', price: '59.00', currency: 'USD', seller: 'Gadgets Inc', product_name: name });
+                assert.ok(offer.product_id, 'the offer is filed under a product');
+                const product = await t.ctx.catalog.product(offer.product_id);
+                t.ctx.relatedFetch = async () => ({ ok: true, json: async () => ({ results }) });
+                const r = await t.get('/p/' + product.slug);
+                assert.strictEqual(r.status, 200, r.text.slice(0, 300));
+                assert.ok(r.text.includes('<h1>' + product.name + '</h1>'), 'the heading stays');
+                assert.ok(r.text.includes('href="/d/' + offer.slug + '"'), 'the offer stays');
+                assert.strictEqual((r.text.match(/data-ov-related/g) || []).length, 1, 'exactly one place for the relatives');
+                if (results.length) {
+                    assert.match(r.text, /<section class="ovrl" data-ov-related data-ov-ssr/, 'the server\'s rows');
+                    assert.ok(!r.text.includes('class="dl-related"'), 'no empty place beside the rows');
+                } else {
+                    assert.ok(!r.text.includes('data-ov-ssr') && !r.text.includes('class="ovrl"'), 'no empty section');
+                    assert.ok(r.text.includes('<section class="dl-related" data-ov-related data-q="' + product.name + '" data-site="openvibe.deals" data-limit="6"></section>'), 'the browser has its place');
+                }
+            });
+        }
 
         // A slow Network must not make a deal or product page slow: on a cache miss the page gives Search at most
         // RELATED_WAIT_MS (Shared's own default, 800 ms, held an uncached page nearly a second), then leaves the place to
@@ -106,7 +131,7 @@ const ROWS = [
                 assert.strictEqual(gaveUp.length, 1, 'the page asked Search once and gave up on it');
                 assert.ok(gaveUp[0] < 500, 'gave up after ' + gaveUp[0] + ' ms, not Shared\'s 800');
                 assert.ok(!r.text.includes('data-ov-ssr'), 'no section from a Search that did not answer');
-                if (kind === 'deal') assert.match(r.text, /<section class="dl-related" data-ov-related data-q="Desk lamp with clamp"/, 'the browser still has its place');
+                assert.match(r.text, new RegExp('<section class="dl-related" data-ov-related data-q="' + (kind === 'deal' ? 'Desk lamp with clamp' : 'Folding bike pump') + '"'), 'the browser still has its place');
             });
         }
     } finally {

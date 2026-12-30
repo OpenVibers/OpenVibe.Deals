@@ -521,7 +521,7 @@ function createPages(ctx) {
                 decision: pv.decision, canonical,
                 feeds: FEEDS, feedLinks: FEED_TAGS,
                 jsonLd: oneGraph([publication.productJsonLd(pv), seo.structuredData.breadcrumbs([{ name: 'Deals', url: publication.abs('/') }, { name: product.name, url: canonical }])]),
-                body: ssr.raw(String(views.productPage({ pv, urls })) + elsewhere),
+                body: views.productPage({ pv, urls, elsewhere }),
             },
         };
     }
