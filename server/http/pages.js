@@ -36,6 +36,9 @@ const cache = require('openvibe-shared/cache-policy');
 const ssr = require('openvibe-publishing/ssr');
 const { renderPage, SITE_SUMMARY, oneGraph } = require('../render/layout');
 const sharedSeo = require('openvibe-shared/seo');
+const related = require('openvibe-shared/related');
+/** The longest a deal or product page waits for the Search Fabric's related rows when they are not cached (ms). */
+const RELATED_WAIT_MS = 250;
 const views = require('../render/views');
 const home = require('../render/home');
 const { viewRef } = require('../render/view-ref');
@@ -131,6 +134,18 @@ function createPages(ctx) {
     const DAY = 24 * 3600 * 1000;
     const FEEDS = [{ type: 'json', href: '/feed.json', title: 'New deals (JSON Feed)' }];
     const FEED_TAGS = sharedSeo.feedLinkTags({ rss: '/feed.xml', atom: '/feed.atom', title: 'New deals' });
+    // Where a public page below the home sits (the owner, 12-27: pages say what they belong to): the same trail the view
+    // draws, as BreadcrumbList. The last crumb is the page itself. A page kept out of the index carries nothing.
+    const trail = (decision, crumbs, canonical) => (/noindex/i.test(String((decision && decision.robots) || '')) ? null
+        : oneGraph([seo.structuredData.breadcrumbs(crumbs.map((c) => ({ name: c.name, url: c.url ? publication.abs(c.url) : canonical })))]));
+    // What else OpenVibe has on a deal or a product (openvibe-shared/related): the rows the public Search Fabric answers for
+    // its title, printed in the HTML so a crawler sees them too. Search's answer is kept for a minute; on a miss the page
+    // waits at most RELATED_WAIT_MS for it (Shared's own cap is 800 ms, too long to add to a deal page when Network is
+    // slow), and a late or failed answer means the browser piece fills the place after load instead. Never throws.
+    // ctx.relatedFetch is a test's stand-in for the network.
+    const elsewhereFor = (q, here) => related.search(q, { site: 'openvibe.deals', here, limit: 6, timeoutMs: RELATED_WAIT_MS, ...(ctx.relatedFetch ? { fetch: ctx.relatedFetch } : {}) })
+        .then((items) => related.render({ items, q, site: 'openvibe.deals', css: ovServe.url('ov-related.css') }))
+        .catch(() => '');
     /** The list pages: each one's path, heading, intro and rows (newest-first unless said). */
     const LISTS = {
         hot: { path: '/hot', heading: 'Hot deals', intro: 'Ranked by community vote score and how long ago each deal was first seen. Every price shows when it was observed.',
@@ -282,12 +297,19 @@ function createPages(ctx) {
     router.get('/ending', sendList('ending'));
     router.get('/picks', sendList('picks'));
     // What shipped on OpenVibe.Deals: the shared update log every OpenVibe site has.
-    const updatesPage = () => ({
-        agent: true,
-        title: 'What shipped on OpenVibe.Deals', description: 'Every change deployed to OpenVibe.Deals, newest first.',
-        decision: pageDecision('/updates'), canonical: `${config.baseUrl}/updates`,
-        body: frame.updatesBody({ service: 'deals', siteName: 'OpenVibe.Deals' }) + `<script src="${ovServe.url('shipped.js')}" defer></script>`,
-    });
+    const updatesPage = () => {
+        const decision = pageDecision('/updates');
+        const canonical = `${config.baseUrl}/updates`;
+        const crumbs = [{ name: 'Deals', url: '/' }, { name: 'What shipped' }];
+        return {
+            agent: true,
+            title: 'What shipped on OpenVibe.Deals', description: 'Every change deployed to OpenVibe.Deals, newest first.',
+            decision, canonical,
+            feeds: FEEDS, feedLinks: FEED_TAGS,
+            jsonLd: trail(decision, crumbs, canonical),
+            body: ssr.breadcrumbsHtml(crumbs) + frame.updatesBody({ service: 'deals', siteName: 'OpenVibe.Deals' }) + `<script src="${ovServe.url('shipped.js')}" defer></script>`,
+        };
+    };
     router.get('/updates', (req, res) => send(req, res, 200, updatesPage(), { cacheable: true }));
     // Glossary (plan-link-graph-1218 piece 7): the network term registry as an indexable page,
     // with DefinedTermSet structured data. The registry is cached in-process (see clients/terms);
@@ -343,6 +365,9 @@ function createPages(ctx) {
         const r = v.root;
         if (r.status === 'disabled') return { status: 410, page: null, removed: r };
         const person = viewer.kind === 'user' && Boolean(viewer.subject);
+        const canonical = publication.abs(publication.offerPath(r));
+        // Asked first, so the wait for Search runs alongside Community's comments instead of after them.
+        const elsewhereP = elsewhereFor(r.title, canonical);
         const c = await readComments(r, r.title, ov);
         const mergedComments = [];
         for (const m of v.members.slice(0, 3)) {
@@ -351,7 +376,7 @@ function createPages(ctx) {
             try { const data = await community.readThread(tid, { ctx: ov }); mergedComments.push({ title: m.title, comments: { state: 'ok', comments: data.comments || [] } }); } catch { mergedComments.push({ title: m.title, comments: { state: 'unavailable' } }); }
         }
         const isMod = access.isStaff(viewer);
-        const canonical = publication.abs(publication.offerPath(r));
+        const elsewhere = await elsewhereP;
         return {
             status: 200,
             page: {
@@ -362,6 +387,7 @@ function createPages(ctx) {
                 decision: v.decision,
                 canonical,
                 type: 'website',
+                feeds: FEEDS, feedLinks: FEED_TAGS,
                 // The deal this page shows, on its <main> (data-ov-view-open): Shared's ov-views.js opens it once and stops
                 // it when the page is left, a boost swap included. Nothing for a deal that is not counted (view-ref.js).
                 viewOpen: viewRef(r),
@@ -370,7 +396,7 @@ function createPages(ctx) {
                     v, dto: publication.offerDto(v), viewer, csrf: person ? csrfToken(config, viewer) : '', myVote: person ? await votes.mine(viewer.subject, r) : 0,
                     comments: c, mergedComments, canEdit: access.canEdit(viewer, r), isMod,
                     log: isMod ? await offers.moderationLog(r) : null, flags: isMod ? await Promise.all((await flags.forOffer(v.ids)).map(flags.dto)) : null, urls,
-                    notice, observeValues,
+                    notice, observeValues, elsewhere,
                 }),
             },
         };
@@ -480,9 +506,12 @@ function createPages(ctx) {
         const json = raw.endsWith('.json');
         const product = await catalog.productBySlug(json ? raw.slice(0, -5) : raw);
         if (!product) return null;
+        const canonical = publication.abs(publication.productPath(product));
+        // Asked first, so the wait for Search runs alongside the product's offer reads instead of after them.
+        const elsewhereP = json ? null : elsewhereFor(product.name, canonical);
         const pv = await publication.productView(product);
         if (json) return { json: true, product, pv };
-        const canonical = publication.abs(publication.productPath(product));
+        const elsewhere = await elsewhereP;
         return {
             status: 200,
             page: {
@@ -490,8 +519,9 @@ function createPages(ctx) {
                 title: `${product.name} — price comparison`,
                 description: `Offers for ${product.name}, each with the time its price was observed.`,
                 decision: pv.decision, canonical,
+                feeds: FEEDS, feedLinks: FEED_TAGS,
                 jsonLd: oneGraph([publication.productJsonLd(pv), seo.structuredData.breadcrumbs([{ name: 'Deals', url: publication.abs('/') }, { name: product.name, url: canonical }])]),
-                body: views.productPage({ pv, urls }),
+                body: views.productPage({ pv, urls, elsewhere }),
             },
         };
     }
@@ -519,9 +549,12 @@ function createPages(ctx) {
         if (pager.outOfRange && total) return null;
         const list = await publication.offerViews(await listings.byStore(st.id, PER_PAGE, pager.offset));
         const canonical = seo.canonicalUrl(config.baseUrl, pager.page === 1 ? path : `${path}?page=${pager.page}`, { query: ['page'] });
+        const decision = pageDecision(canonical, { empty: total === 0, query: ['page'] });
         return {
             agent: true,
-            title: `Deals at ${st.name || st.domain}`, decision: pageDecision(canonical, { empty: total === 0, query: ['page'] }), canonical,
+            title: `Deals at ${st.name || st.domain}`, decision, canonical,
+            feeds: FEEDS, feedLinks: FEED_TAGS,
+            jsonLd: trail(decision, [{ name: 'Deals', url: '/' }, { name: st.name || st.domain }], canonical),
             prev: pager.prev ? pager.prev.href : null, next: pager.next ? pager.next.href : null,
             body: views.storePage({ st, views: list, pager, urls, stats: await listings.storeStats(st.id, store.now()) }),
         };
@@ -536,9 +569,13 @@ function createPages(ctx) {
     // ── shops (the seller a source names, migration 0006) ──
     async function sellersIndexPage() {
         const sellers = await listings.sellers();
+        const decision = pageDecision('/at', { empty: sellers.length === 0 });
+        const canonical = seo.canonicalUrl(config.baseUrl, '/at');
         return {
             agent: true,
-            title: 'Deals by shop', decision: pageDecision('/at', { empty: sellers.length === 0 }), canonical: seo.canonicalUrl(config.baseUrl, '/at'),
+            title: 'Deals by shop', decision, canonical,
+            feeds: FEEDS, feedLinks: FEED_TAGS,
+            jsonLd: trail(decision, [{ name: 'Deals', url: '/' }, { name: 'Shops' }], canonical),
             body: views.sellersPage({ sellers }),
         };
     }
@@ -561,10 +598,13 @@ function createPages(ctx) {
         if (pager.outOfRange && total) return null;
         const list = await publication.offerViews(await listings.bySeller(hit.seller, PER_PAGE, pager.offset));
         const canonical = seo.canonicalUrl(config.baseUrl, pager.page === 1 ? path : `${path}?page=${pager.page}`, { query: ['page'] });
+        const decision = pageDecision(canonical, { empty: total === 0, query: ['page'] });
         return {
             agent: true,
-            title: `Deals at ${hit.seller}`, decision: pageDecision(canonical, { empty: total === 0, query: ['page'] }), canonical,
+            title: `Deals at ${hit.seller}`, decision, canonical,
             description: `${total} deal${total === 1 ? '' : 's'} at ${hit.seller}, each with its source, price and when it was seen.`,
+            feeds: FEEDS, feedLinks: FEED_TAGS,
+            jsonLd: trail(decision, [{ name: 'Deals', url: '/' }, { name: 'Shops', url: '/at' }, { name: hit.seller }], canonical),
             prev: pager.prev ? pager.prev.href : null, next: pager.next ? pager.next.href : null,
             body: views.sellerPage({ seller: hit.seller, views: list, pager, urls, total }),
         };
@@ -579,10 +619,14 @@ function createPages(ctx) {
     // ── categories (as each deal's source names it, migration 0007) ──
     async function categoriesIndexPage() {
         const categories = await listings.categories();
+        const decision = pageDecision('/c', { empty: categories.length === 0 });
+        const canonical = seo.canonicalUrl(config.baseUrl, '/c');
         return {
             agent: true,
-            title: 'Deals by category', decision: pageDecision('/c', { empty: categories.length === 0 }), canonical: seo.canonicalUrl(config.baseUrl, '/c'),
+            title: 'Deals by category', decision, canonical,
             description: 'Every deal category on OpenVibe.Deals, from TVs to cleaning supplies, with how many active deals each has.',
+            feeds: FEEDS, feedLinks: FEED_TAGS,
+            jsonLd: trail(decision, [{ name: 'Deals', url: '/' }, { name: 'Categories' }], canonical),
             body: views.categoriesPage({ categories }),
         };
     }
@@ -599,10 +643,13 @@ function createPages(ctx) {
         if (pager.outOfRange && total) return null;
         const list = await publication.offerViews(await listings.byCategory(hit.category, PER_PAGE, pager.offset));
         const canonical = seo.canonicalUrl(config.baseUrl, pager.page === 1 ? path : `${path}?page=${pager.page}`, { query: ['page'] });
+        const decision = pageDecision(canonical, { empty: total === 0, query: ['page'] });
         return {
             agent: true,
-            title: `${hit.category} deals`, decision: pageDecision(canonical, { empty: total === 0, query: ['page'] }), canonical,
+            title: `${hit.category} deals`, decision, canonical,
             description: `${total} active ${hit.category} deal${total === 1 ? '' : 's'}, each with its shop, its price and when that price was seen.`,
+            feeds: FEEDS, feedLinks: FEED_TAGS,
+            jsonLd: trail(decision, [{ name: 'Deals', url: '/' }, { name: 'Categories', url: '/c' }, { name: hit.category }], canonical),
             prev: pager.prev ? pager.prev.href : null, next: pager.next ? pager.next.href : null,
             body: views.categoryPage({ category: hit.category, views: list, pager, urls, total }),
         };
@@ -883,4 +930,4 @@ function createPages(ctx) {
     return { router, notFound, messagePage, publicViews, warm: [homeData, hotData] };
 }
 
-module.exports = { createPages, GlossaryUnavailable };
+module.exports = { createPages, GlossaryUnavailable, RELATED_WAIT_MS };

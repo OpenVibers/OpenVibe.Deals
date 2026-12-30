@@ -342,7 +342,7 @@ function duplicateNotice(r, { signedIn, typed }) {
     return html`${lead} If the shop shows that price now, <a href="#report">report it below</a>.`;
 }
 
-function offerPage({ v, dto, viewer, csrf, myVote, comments: c, mergedComments, canEdit, isMod, notice, log, flags, urls, sourceLinks, observeValues }) {
+function offerPage({ v, dto, viewer, csrf, myVote, comments: c, mergedComments, canEdit, isMod, notice, log, flags, urls, sourceLinks, observeValues, elsewhere = '' }) {
     const r = v.root;
     const signedIn = viewer.kind === 'user' && viewer.subject;
     const own = Boolean(signedIn && [r, ...v.members].some((o) => o.submitted_by === viewer.subject));
@@ -417,12 +417,12 @@ ${comments(c)}
 ${c && c.state === 'ok' && signedIn ? html`<form method="post" action="${urls.offerPath(r)}/comments">${csrfField(csrf)}<label for="c-msg">Comment</label><textarea id="c-msg" name="message" rows="3" maxlength="4000" required></textarea><button type="submit">Comment</button></form>` : ''}
 ${(mergedComments || []).map((mc) => html`<h3>Discussion from the merged listing “${mc.title}”</h3>${comments(mc.comments)}`)}
 </section>
-${r.title ? html`<section class="dl-related" data-ov-related data-q="${r.title}" data-site="openvibe.deals" data-limit="6"></section>` : ''}
+${r.title ? (elsewhere ? raw(elsewhere) : html`<section class="dl-related" data-ov-related data-q="${r.title}" data-site="openvibe.deals" data-limit="6"></section>`) : ''}
 <p class="meta"><a href="${urls.offerPath(r)}.json">This deal as JSON</a> · indexability: ${dto.indexability.robots}${dto.indexability.reasons.length ? ` (${dto.indexability.reasons.map((x) => x.code).join(', ')})` : ''}${sourceLinks || ''}</p>
 </article>`;
 }
 
-function productPage({ pv, urls }) {
+function productPage({ pv, urls, elsewhere = '' }) {
     const p = pv.product;
     // The same public-offer rule and one ref as the cards. Shared fills the count, eye and its spoken views label.
     const rows = pv.offers.map((v) => html`<tr role="row"${viewAttr(v.root)}>
@@ -441,6 +441,7 @@ ${p.description ? html`<p>${p.description}</p>` : ''}
 ${pv.offers.length ? html`<table class="compare" role="table"><caption>Each price is the latest observation of that offer, with its time. Fresh prices with a stated amount come first; stale, unknown and expired ones follow and are never ranked as if they were current.</caption>
 <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader" class="compare-offer">Offer</th><th scope="col" role="columnheader" class="compare-store">Store</th><th scope="col" role="columnheader" class="compare-views" aria-label="Times seen">Views</th><th scope="col" role="columnheader" class="compare-price">Latest price</th><th scope="col" role="columnheader" class="compare-observed">Observed</th><th scope="col" role="columnheader" class="compare-freshness">Freshness</th></tr></thead><tbody role="rowgroup">${rows}</tbody></table>` : html`<p class="empty">No offers for this product yet.</p>`}
 ${pv.aliases.length ? html`<h2>Also known as</h2><ul class="aliases">${pv.aliases.map((a) => html`<li>${a.kind}: <code>${a.value}</code></li>`)}</ul>` : ''}
+${p.name ? (elsewhere ? raw(elsewhere) : html`<section class="dl-related" data-ov-related data-q="${p.name}" data-site="openvibe.deals" data-limit="6"></section>`) : ''}
 <p class="meta"><a href="${urls.productPath(p)}.json">This product as JSON</a></p>`;
 }
 
