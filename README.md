@@ -503,9 +503,9 @@ First install (done once; kept for a rebuild):
 Part of the [OpenVibe network](https://openvibe.network). Built in the open by [OpenVibers](https://github.com/OpenVibers).
 
 <!-- versions:start -->
-- openvibe-contracts: v0.517.0
-- openvibe-sdk: v0.262.0
-- openvibe-shared: v4.562.0
+- openvibe-contracts: v0.521.0
+- openvibe-sdk: v0.263.0
+- openvibe-shared: v4.579.0
 - openvibe-publishing: v1.18.0
 <!-- versions:end -->
 
