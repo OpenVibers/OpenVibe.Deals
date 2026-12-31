@@ -3,8 +3,9 @@
 // `deal` and `product` profiles; the person sees every filled field with its pages and changes it before posting; the
 // product is matched to one Deals has (read only); a shoe links OpenVibe.Shoes. Off by default; one person's double
 // click is one call, two people never share one; a Find that fails or is late is an error, never "nothing found".
-// The stand-in answers in the shape of openvibe-sdk/find's createFindFake (OpenVibe.SDK #406): use that once it is pinned.
+// Find is openvibe-sdk/find's createFindFake, so each request Deals sends is checked the way exchange.find checks it.
 const assert = require('assert');
+const { createFindFake } = require('openvibe-sdk/find');
 const { boot, check, done } = require('./helpers/boot');
 
 const SOURCES = [
@@ -30,14 +31,16 @@ const PRODUCT = {
 };
 const NOTHING = { things: [], sources: [], gaps: ['Nothing in the photo could be named.'] };
 
-/** A stand-in for exchange.find: records each call, and answers from `plan` (sync, or a promise to hold it). */
+/**
+ * exchange.find as openvibe-sdk/find's createFindFake answers it: any link (its words hold https://) reads DEAL with the
+ * `deal` profile and PRODUCT with `product`, and a photo alone names nothing. Records each call with its signal; a check may swap `plan` to fail,
+ * hold or answer otherwise.
+ */
 function makeFind() {
+    const fakes = { deal: createFindFake({ answers: { 'https://': DEAL } }), product: createFindFake({ answers: { 'https://': PRODUCT } }) };
     const f = async (input, opts) => { f.calls.push({ input, signal: opts && opts.signal }); return await f.plan(input); };
     f.calls = [];
-    f.plan = (input) => {
-        if (input.image && !input.url) return { ...NOTHING, receipt: { cost_usd: 0, fake: true } };
-        return { ...JSON.parse(JSON.stringify(input.profile === 'deal' ? DEAL : PRODUCT)), receipt: { cost_usd: 0, fake: true } };
-    };
+    f.plan = (input) => fakes[input.profile].find(input);
     return f;
 }
 /** A submit form field's value (the last on the page: the fill box above it keeps what was pasted). */
