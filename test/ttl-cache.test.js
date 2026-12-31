@@ -95,5 +95,53 @@ const gate = () => { const g = {}; g.promise = new Promise((resolve) => { g.open
         assert.deepStrictEqual(await read(), { build: 2 });
     });
 
+    await check('a value past its expiresAt is neither reused nor served stale; a joined build already past it is followed by one more', async () => {
+        let now = 0;
+        let builds = 0;
+        // Each build is good for 50 ms from when it started; the window is 100 ms and stale reuse 300 ms.
+        let started = [];
+        const g = gate();
+        let hold = false;
+        const read = ttlCache(async () => { const at = now; started.push(at); builds++; if (hold) await g.promise; return { build: builds, until: at + 50 }; },
+            { ttlMs: 100, maxStaleMs: 300, now: () => now, expiresAt: (v) => v.until });
+        assert.deepStrictEqual(await read(), { build: 1, until: 50 });
+        now = 49;
+        assert.deepStrictEqual(await read(), { build: 1, until: 50 }, 'inside the window and before its expiry: reused');
+        now = 50;
+        assert.deepStrictEqual(await read(), { build: 2, until: 100 }, 'at its expiry, inside the window: the reader waits for a build');
+        now = 151;
+        hold = true;
+        const stale = read();
+        await settle();
+        assert.strictEqual(builds, 3, 'past the window: the stale path would serve build 2, but it expired at 100, so the reader waits');
+        g.open();
+        assert.deepStrictEqual(await stale, { build: 3, until: 201 });
+        // A reader that joins a build started before it came, and already expired at its arrival, gets a newer one.
+        hold = false;
+        const g2 = gate();
+        let held = true;
+        started = [];
+        const read2 = ttlCache(async () => { const at = now; started.push(at); if (held) { held = false; await g2.promise; } return { at, until: at + 50 }; },
+            { ttlMs: 100, maxStaleMs: 300, now: () => now, expiresAt: (v) => v.until });
+        now = 1000;
+        const first = read2();
+        await settle();
+        now = 1060;
+        const late = read2();
+        g2.open();
+        assert.deepStrictEqual(await first, { at: 1000, until: 1050 });
+        assert.deepStrictEqual(await late, { at: 1060, until: 1110 }, 'not the build that expired before this reader came');
+        assert.deepStrictEqual(started, [1000, 1060]);
+    });
+
+    await check('expiresAt null keeps the plain window', async () => {
+        let now = 0;
+        let builds = 0;
+        const read = ttlCache(async () => ({ build: ++builds }), { ttlMs: 100, now: () => now, expiresAt: () => null });
+        await read();
+        now = 99;
+        assert.deepStrictEqual(await read(), { build: 1 });
+    });
+
     done();
 })().catch((err) => { console.error(err); process.exitCode = 1; });

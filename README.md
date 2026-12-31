@@ -327,7 +327,10 @@ extension-facing exclusion.
 
 Only pages shown to anonymous visitors are `public, max-age=60` (freshness labels are computed at
 render time, so the cache stays short); signed-in views, forms, API responses, errors and 410s are
-`private, no-store`. Pages vary on `Cookie` and `Authorization`.
+`private, no-store`. Pages vary on `Cookie` and `Authorization`. A front page or `/picks` page showing an
+editors' pick is good only until its first pick's three days end: the shared front-page build
+(`DEALS_HOME_TTL_MS`) is not reused, fresh or stale, past then, and `max-age` plus `stale-while-revalidate` stop
+there too (`test/home-cache.test.js`, `test/fresh-picks.test.js`).
 
 ## Depends on
 

@@ -84,6 +84,13 @@ const PICK_SEEN_MS = 3 * DAY;
 const seenAfter = (o) => `EXISTS (SELECT 1 FROM deal_offers m WHERE (m.id = ${o}.id OR m.merged_into = ${o}.id) AND CASE WHEN m.latest_price_ready
     THEN m.latest_observed_at > @seen ELSE EXISTS (SELECT 1 FROM deal_price_observations p WHERE p.offer_id = m.id AND p.observed_at > @seen) END)`;
 const PICKS_WHERE = `o.staff_pick = true AND o.status = 'active' AND o.merged_into IS NULL AND ${seenAfter('o')}`;
+/**
+ * When a listed pick was last seen, by the same rule as seenAfter (epoch ms): it leaves the section at
+ * pick_seen_at + PICK_SEEN_MS, so a cached page that shows it is reused or kept by a browser no longer than that.
+ */
+const PICK_SEEN_AT = `(SELECT MAX(CASE WHEN m.latest_price_ready THEN m.latest_observed_at
+    ELSE (SELECT MAX(p.observed_at) FROM deal_price_observations p WHERE p.offer_id = m.id) END)
+    FROM deal_offers m WHERE m.id = o.id OR m.merged_into = o.id) AS pick_seen_at`;
 /** When each front-page section's newest entry is from (null: it has none); the health line reads it. */
 const SECTION_NEWEST = `SELECT
     (SELECT MAX(CASE WHEN m.latest_price_ready THEN m.latest_observed_at ELSE (SELECT MAX(p.observed_at) FROM deal_price_observations p WHERE p.offer_id = m.id) END)
@@ -151,7 +158,7 @@ function createListings({ store, countTtlMs = 0 }) {
         countCategory: db.prepare(`SELECT COUNT(*) AS n FROM deal_offers WHERE category = ? AND status = 'active' AND merged_into IS NULL`),
         ending: db.prepare(`SELECT * FROM deal_offers WHERE status = 'active' AND merged_into IS NULL AND expires_at > ? AND expires_at <= ? ORDER BY expires_at, seq LIMIT ? OFFSET ?`),
         countEnding: db.prepare(`SELECT COUNT(*) AS n FROM deal_offers WHERE status = 'active' AND merged_into IS NULL AND expires_at > ? AND expires_at <= ?`),
-        picks: db.prepare(`SELECT o.* FROM deal_offers o WHERE ${PICKS_WHERE} ORDER BY o.created_at DESC, o.seq DESC LIMIT @limit OFFSET @offset`),
+        picks: db.prepare(`SELECT o.*, ${PICK_SEEN_AT} FROM deal_offers o WHERE ${PICKS_WHERE} ORDER BY o.created_at DESC, o.seq DESC LIMIT @limit OFFSET @offset`),
         countPicks: db.prepare(`SELECT COUNT(*) AS n FROM deal_offers o WHERE ${PICKS_WHERE}`),
         sectionNewest: db.prepare(SECTION_NEWEST),
         upvoted: db.prepare(`SELECT o.*, o.hot_latest AS hot FROM deal_offers o
@@ -211,8 +218,12 @@ function createListings({ store, countTtlMs = 0 }) {
         countCategory: async (category) => Number((await q.countCategory.get(category)).n),
         endingSoon: async (from, to, limit, offset = 0) => await q.ending.all(from, to, limit, offset),
         countEnding: async (from, to) => Number((await q.countEnding.get(from, to)).n),
-        /** The picks seen after now - PICK_SEEN_MS (now: the store's clock). */
-        picks: async (limit, offset = 0, now = clock()) => await q.picks.all({ seen: now - PICK_SEEN_MS, limit, offset }),
+        /**
+         * The picks seen after now - PICK_SEEN_MS (now: the store's clock), each with pick_seen_at (epoch ms). A page that
+         * counts and lists passes one now to both, so the count and the rows use the same cutoff.
+         */
+        picks: async (limit, offset = 0, now = clock()) => (await q.picks.all({ seen: now - PICK_SEEN_MS, limit, offset }))
+            .map((r) => ({ ...r, pick_seen_at: r.pick_seen_at == null ? null : Number(r.pick_seen_at) })),
         countPicks: async (now = clock()) => Number((await q.countPicks.get({ seen: now - PICK_SEEN_MS })).n),
         /** { picks, newest }: when the newest pick was seen and the newest deal posted (epoch ms, null when none). */
         sectionNewest: async () => {

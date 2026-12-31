@@ -87,6 +87,41 @@ const DAY = 24 * HOUR;
         assert.strictEqual((await sections()).status, 'skipped', 'an empty site has no section to be late');
     });
 
+    await check('held-count: /picks counts and lists with one time, so page 2 holds the 26th pick or is a 404', async () => {
+        const aged = await t.submit(alice, { url: 'https://shop.example/held-aged', title: 'Held aged pick', price: '5.00', currency: 'USD' });
+        t.clock.advance(HOUR);
+        const fresh25 = [];
+        for (let i = 1; i <= 25; i++) {
+            const n = String(i).padStart(2, '0');
+            fresh25.push(await t.submit(i % 2 ? bob : alice, { url: `https://shop.example/held-${n}`, title: `Held fresh pick ${n}`, price: '6.00', currency: 'USD' }));
+        }
+        for (const o of [aged, ...fresh25]) await pick(o.id);
+        const seen = Number((await db.prepare('SELECT latest_observed_at AS at FROM deal_offers WHERE id = ?').get(aged.id)).at);
+        const cards = (text) => (text.match(/<li class="deal-item"/g) || []).length;
+        // The 26th (oldest) pick was seen 3 days minus 1 ms ago: page 2 is its one card, good for under a second.
+        t.clock.advance(seen + 3 * DAY - 1 - t.clock.now());
+        const p2 = await t.get('/picks?page=2');
+        assert.strictEqual(p2.status, 200);
+        assert.strictEqual(cards(p2.text), 1, 'one card on page 2');
+        assert.ok(p2.text.includes('Held aged pick'));
+        assert.strictEqual(p2.headers.get('cache-control'), 'public, max-age=0, stale-while-revalidate=0', 'not kept past the pick\'s three days');
+        // The cutoff passes between the count and the rows: the rows use the count's time, not a later one.
+        const countPicks = t.ctx.listings.countPicks;
+        t.ctx.listings.countPicks = async (now) => { const n = await countPicks(now); t.clock.advance(1); return n; };
+        let held;
+        try { held = await t.get('/picks?page=2'); } finally { t.ctx.listings.countPicks = countPicks; }
+        assert.strictEqual(held.status, 200);
+        assert.strictEqual(cards(held.text), 1, 'the counted 26th pick is the card, not "No pick was seen" under a page 2 pager');
+        assert.ok(held.text.includes('Held aged pick') && !held.text.includes('No pick was seen'));
+        // Now it is exactly three days old (the stand-in moved the clock 1 ms), then 1 ms more: 25 picks, no page 2.
+        assert.strictEqual((await t.get('/picks?page=2')).status, 404, 'at 3 days: page 2 does not exist');
+        t.clock.advance(1);
+        assert.strictEqual((await t.get('/picks?page=2')).status, 404, 'at 3 days + 1 ms: still none');
+        const p1 = await t.get('/picks');
+        assert.strictEqual(cards(p1.text), 25, 'the 25 fresh picks are page 1');
+        assert.ok(!p1.text.includes('Held aged pick'));
+    });
+
     await check('a failed read is a failed check, not "fresh"', async () => {
         const listings = { ...t.ctx.listings, sectionNewest: async () => { throw new Error('relation "deal_offers" does not exist'); } };
         const r = (await createDealsReadiness({ ...t.ctx, listings, jwksUrl: 'http://127.0.0.1:9/jwks' }).run()).checks.sections;
