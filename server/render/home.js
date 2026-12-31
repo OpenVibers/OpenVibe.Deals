@@ -120,11 +120,14 @@ function faqJsonLd(items) {
  *      campaigns: [row], freshnessHours, empty }
  * (card lists are publication.cardView results)
  */
+// The search box shows example queries rather than headings from the page.
+const HOME_SEARCH_HINTS = ['air fryer under $80', 'wireless earbuds under $50', 'running shoes on sale', 'coffee maker under $100'];
+
 function homePage(d, urls) {
     const hero = html`<section class="sc-hero sc-split hm-hero"><div class="sc-hero-main">
 <h1>Today's deals,<span class="sc-accent"> with the time every price was seen</span></h1>
 <p class="sc-hero-lede">Deals from DealNews' editors and from the OpenVibe community, by shop, category and end date. Every price says when it was seen, and an old one says it may be gone.</p>
-<form class="hm-search" action="/search" method="get" role="search"><label class="sr" for="hm-q">Search deals</label><input id="hm-q" name="q" type="search" maxlength="100" placeholder="Search deals, like air fryer or lululemon"><button type="submit">Search</button></form>
+<form class="hm-search" action="/search" method="get" role="search"><label class="sr" for="hm-q">Search deals</label><input id="hm-q" name="q" type="search" maxlength="100" placeholder="${HOME_SEARCH_HINTS[0]}" data-ov-trending-items="${JSON.stringify(HOME_SEARCH_HINTS)}"><button type="submit">Search</button></form>
 <div class="sc-actions"><a class="sc-btn sc-primary" href="/new">See the newest deals</a><a class="sc-btn" href="/submit">Post a deal</a></div>
 </div>
 <div class="sc-hero-aside">${stats([
