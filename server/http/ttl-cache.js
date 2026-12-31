@@ -8,7 +8,8 @@
  * the value is older than maxStaleMs does a reader wait for the build. So a slow build costs the
  * first reader after a deploy and nobody else, and a failed rebuild never outlives maxStaleMs.
  *
- * ttlMs = 0 turns it off: every read builds, exactly as before.
+ * ttlMs = 0 turns reuse off: no reader gets a value it did not wait for, but readers that come while a build runs
+ * join it, so the expiry check on a joined build below holds at zero too.
  *
  * The returned read carries the same refresh() the background warmer uses (worker.js), and the
  * window it was built with, so a timer can rebuild it before the window closes on a reader.
@@ -42,9 +43,8 @@ function ttlCache(build, { ttlMs = 0, maxStaleMs = 0, now = Date.now, expiresAt 
     };
 
     async function read() {
-        if (!ttl) return await refresh();
         const t = now();
-        if (value && !expired(value, t)) {
+        if (ttl && value && !expired(value, t)) {
             const age = Math.max(0, t - at);
             if (age < ttl) return value;
             if (age < maxStale) {

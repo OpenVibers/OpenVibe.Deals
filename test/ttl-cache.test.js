@@ -134,6 +134,28 @@ const gate = () => { const g = {}; g.promise = new Promise((resolve) => { g.open
         assert.deepStrictEqual(started, [1000, 1060]);
     });
 
+    // zero-ttl-joined-expiry: DEALS_HOME_TTL_MS=0 still lets a reader join a running build, so it must not take one
+    // that expired before it came (the front page's expired pick in hm-picks).
+    await check('ttlMs 0: a reader joining a build already past its expiresAt waits for a new one (1049/1050/1051 → first/new/new)', async () => {
+        for (const [lateAt, want] of [[1049, 'first'], [1050, 'new'], [1051, 'new']]) {
+            let now = 1000;
+            const g = gate();
+            let held = true;
+            const started = [];
+            const read = ttlCache(async () => { const at = now; started.push(at); if (held) { held = false; await g.promise; } return { at, until: at + 50 }; },
+                { ttlMs: 0, now: () => now, expiresAt: (v) => v.until });
+            const first = read();
+            await settle();
+            now = lateAt;
+            const late = read();
+            g.open();
+            assert.deepStrictEqual(await first, { at: 1000, until: 1050 }, 'the reader that started the build gets it');
+            const expect = want === 'first' ? { at: 1000, until: 1050 } : { at: lateAt, until: lateAt + 50 };
+            assert.deepStrictEqual(await late, expect, `B at ${lateAt}: ${want}`);
+            assert.deepStrictEqual(started, want === 'first' ? [1000] : [1000, lateAt]);
+        }
+    });
+
     await check('expiresAt null keeps the plain window', async () => {
         let now = 0;
         let builds = 0;
