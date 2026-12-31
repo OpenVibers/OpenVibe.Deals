@@ -10,7 +10,8 @@
  *   store    a store's offers, expired ones included and marked
  *   category active offers in one category as their source states it (migration 0007), newest first
  *   ending   active offers whose STATED end falls in a window, soonest first (an unknown end is never assumed)
- *   picks    active offers a source's editors picked (staff_pick) and seen in the last PICK_SEEN_MS, newest first
+ *   picks    active offers whose merge group holds a source's editors' pick (staff_pick) and was seen in the last
+ *            PICK_SEEN_MS, newest first
  *   upvoted  active offers whose latest hotness is above zero (people voted them up), hottest first
  *   under    active offers whose latest observation states a price at or below a limit in one currency
  */
@@ -86,6 +87,23 @@ const underAmount = (limit = UNDER_LIMIT) => {
 const DEFAULT_FRESHNESS_MS = require('../config').load({}).freshnessMs;
 
 /**
+ * The roots of the groups that hold an editors' pick. A merge moves nothing, so the statement stays on the listing the
+ * source named and the deal is listed under the offer its group resolves to — an editors' pick merged into a duplicate
+ * used to vanish from /picks and the front page, because the list asked only for rows that were picks themselves.
+ * Walking up from the picks (a handful of rows, one key lookup a step, the same 50 steps reads.js walks) costs far less
+ * than walking down from every root. A removed listing lends nothing: a moderator's removal is not undone by a merge.
+ * The roots are the rows whose pointer is empty, so the list's own `merged_into IS NULL` only repeats what is known here
+ * — it is kept because it lets the planner use migration 0024's partial index. An id and the pointer are both
+ * `COLLATE "C"` (migration 0001), so each step is a "C"-to-"C" lookup the key index serves, whatever the database's own
+ * collation is.
+ */
+const PICK_ROOTS = `WITH RECURSIVE up(id, parent, depth) AS (
+            SELECT id, merged_into, 0 FROM deal_offers WHERE staff_pick = true AND status <> 'disabled'
+            UNION ALL
+            SELECT u.parent, o.merged_into, u.depth + 1 FROM up u JOIN deal_offers o ON o.id = u.parent WHERE u.parent IS NOT NULL AND u.depth < 50
+        ) SELECT id FROM up WHERE parent IS NULL`;
+
+/**
  * 12-31 (owner, plan follow-up): an editors' pick shows only when it was SEEN in the last three days: the newest
  * observation its card can show is newer than that. An older pick is not shown at all, on the front page or /picks, so
  * the section has fewer cards or none rather than last week's. The card reads the whole merge group (every offer whose
@@ -99,8 +117,13 @@ const groupSeenAt = (o) => `(WITH RECURSIVE g(id, depth) AS (SELECT ${o}.id, 0
         UNION SELECT m.id, g.depth + 1 FROM deal_offers m JOIN g ON m.merged_into = g.id WHERE g.depth < 50)
     SELECT MAX(p.observed_at) FROM deal_price_observations p JOIN deal_offer_sources s ON s.id = p.source_id
      WHERE p.offer_id IN (SELECT id FROM g) AND s.removed_at IS NULL)`;
-const PICK_ROWS = `SELECT o.*, ${groupSeenAt('o')} AS pick_seen_at FROM deal_offers o
-    WHERE o.staff_pick = true AND o.status = 'active' AND o.merged_into IS NULL`;
+/**
+ * The listed picks: the active roots of the groups that hold a pick (PICK_ROOTS), each with group_pick (the card's band,
+ * views.js bandOf) and when its group was last seen. The seen-at is asked of the root's whole group, so a pick merged
+ * into the root is judged on the same observations the root's card shows.
+ */
+const PICK_ROWS = `SELECT o.*, true AS group_pick, ${groupSeenAt('o')} AS pick_seen_at FROM deal_offers o
+    WHERE o.status = 'active' AND o.merged_into IS NULL AND o.id IN (${PICK_ROOTS})`;
 /**
  * Listed picks carry pick_seen_at: a pick leaves the section at pick_seen_at + PICK_SEEN_MS, so a cached page that shows
  * it is reused or kept by a browser no longer than that.
