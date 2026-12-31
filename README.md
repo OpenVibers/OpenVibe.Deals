@@ -539,9 +539,12 @@ optional `latest_prices` check on `/api/ready` and `/readyz`. This is a drift ch
 not a change to a recorded price. The old query remains an independent oracle.
 
 The optional `sections` check on `/api/ready` names each front-page section whose newest entry is
-older than two days (the newest editors' pick seen, the newest deal posted), or that has nothing to
-show. Like every optional check it leaves the service ready (200) and reads `degraded`; a failed read
-fails the check, and a site with no active deal skips it.
+older than two days, or that has nothing to show. Every section is dated by its own clock, over the
+rows its own list reads: Editors' picks by the newest pick seen, Hot right now by the newest up-vote
+on a deal in it, Just in by the newest deal posted, Ending soon by the latest time a deal came into
+the seven-day window (posted into it, or its stated end came within it) and Under $20 by the newest
+fresh price at or below the limit. Like every optional check it leaves the service ready (200) and
+reads `degraded`; a failed read fails the check, and a site with no active deal skips it.
 
 Synthetic regression and upgrade benchmark:
 ```sh

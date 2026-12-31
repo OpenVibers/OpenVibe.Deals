@@ -5,13 +5,21 @@
  * ref_id grouping and its removal/status filters. Both refresh queries skip an item asked about
  * since the second bound (refresh_checked_at, migration 0023) and ask the never-asked, then the
  * longest-unasked, first. Don't change membership in a performance fix. */
-const UNDER_OLD = `SELECT o.* FROM deal_offers o JOIN deal_price_observations p ON p.id = (SELECT id FROM deal_price_observations WHERE offer_id = o.id ORDER BY observed_at DESC, seq DESC LIMIT 1)
-    WHERE o.status = 'active' AND o.merged_into IS NULL AND p.price_num IS NOT NULL AND p.price_num <= ? AND p.currency = ? AND p.observed_at > ?
+/** The rows "under a price" lists, by each reader: the exact N-1 lookup, then the projection. One membership each, so the
+ *  list and the health line's newest entry (UNDER_NEWEST_*) can never drift apart. */
+const UNDER_OLD_FROM = `deal_offers o JOIN deal_price_observations p ON p.id = (SELECT id FROM deal_price_observations WHERE offer_id = o.id ORDER BY observed_at DESC, seq DESC LIMIT 1)`;
+const UNDER_OLD_ROWS = `o.status = 'active' AND o.merged_into IS NULL AND p.price_num IS NOT NULL AND p.price_num <= ? AND p.currency = ? AND p.observed_at > ?`;
+const UNDER_LATEST_ROWS = `o.status = 'active' AND o.merged_into IS NULL AND o.latest_price_ready AND o.latest_price_num IS NOT NULL
+      AND o.latest_price_num <= ? AND o.latest_currency = ? AND o.latest_observed_at > ?`;
+const UNDER_OLD = `SELECT o.* FROM ${UNDER_OLD_FROM}
+    WHERE ${UNDER_OLD_ROWS}
     ORDER BY o.created_at DESC, o.seq DESC LIMIT ?`;
 const UNDER_LATEST = `SELECT o.* FROM deal_offers o
-    WHERE o.status = 'active' AND o.merged_into IS NULL AND o.latest_price_ready AND o.latest_price_num IS NOT NULL
-      AND o.latest_price_num <= ? AND o.latest_currency = ? AND o.latest_observed_at > ?
+    WHERE ${UNDER_LATEST_ROWS}
     ORDER BY o.created_at DESC, o.seq DESC LIMIT ?`;
+/** When the newest of exactly those rows was seen (the health line's "newest seen" for the section). */
+const UNDER_NEWEST_OLD = `SELECT MAX(p.observed_at) AS seen_at FROM ${UNDER_OLD_FROM} WHERE ${UNDER_OLD_ROWS}`;
+const UNDER_NEWEST_LATEST = `SELECT MAX(o.latest_observed_at) AS seen_at FROM deal_offers o WHERE ${UNDER_LATEST_ROWS}`;
 const REFRESH_OLD = `SELECT s.ref_id, MAX(o.observed_at) AS last FROM deal_offer_sources s
     JOIN deal_offers f ON f.id = s.offer_id JOIN deal_price_observations o ON o.source_id = s.id
     WHERE s.kind = 'sources_item' AND s.removed_at IS NULL AND f.status = 'active'
@@ -124,4 +132,4 @@ function createLatestPrices({ store, log = console }) {
     return { backfill, checkSample, tick, status: () => ({ ...filling, sample: lastCheck, error: lastError }) };
 }
 
-module.exports = { createLatestPrices, UNDER_OLD, UNDER_LATEST, REFRESH_OLD, REFRESH_LATEST, PENDING_OFFERS, PENDING_SOURCES };
+module.exports = { createLatestPrices, UNDER_OLD, UNDER_LATEST, UNDER_NEWEST_OLD, UNDER_NEWEST_LATEST, REFRESH_OLD, REFRESH_LATEST, PENDING_OFFERS, PENDING_SOURCES };

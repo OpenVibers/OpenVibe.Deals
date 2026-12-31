@@ -47,7 +47,7 @@ const glossaryView = require('../render/glossary');
 const { csrfToken, checkCsrf } = require('../auth/forms');
 const { ApiError, iso, parseAmount, parseCurrency } = require('../domain/values');
 const { ttlCache } = require('./ttl-cache');
-const { PICK_SEEN_MS } = require('../domain/listings');
+const { PICK_SEEN_MS, ENDING_WINDOW_MS, UNDER_LIMIT } = require('../domain/listings');
 const { leftSignal } = require('./errors');
 
 const PER_PAGE = 25;
@@ -174,7 +174,7 @@ function createPages(ctx) {
             count: async () => await listings.countActive(), rows: async (n, off) => await listings.newest(n, off), empty: 'No deals have been posted yet. Submit the first one.' },
         ending: { path: '/ending', heading: 'Deals ending soon', intro: 'Deals whose source states an end in the next seven days, soonest first. A deal with no stated end is never listed here.',
             description: 'Deals whose source states an end in the next seven days, soonest first. Price and observation time are shown when available.',
-            count: async (now) => await listings.countEnding(now, now + 7 * DAY), rows: async (n, off, now) => await listings.endingSoon(now, now + 7 * DAY, n, off), empty: 'No deal states an end in the next seven days.' },
+            count: async (now) => await listings.countEnding(now, now + ENDING_WINDOW_MS), rows: async (n, off, now) => await listings.endingSoon(now, now + ENDING_WINDOW_MS, n, off), empty: 'No deal states an end in the next seven days.' },
         // Only picks seen in the last three days (listings PICK_SEEN_MS): fewer, or none, rather than old ones.
         picks: { path: '/picks', heading: 'Editors\' picks', intro: 'Deals a source\'s editors marked as their picks (DealNews\' staff picks), seen in the last three days, newest first.',
             description: 'Deals picked by DealNews\' editors and seen in the last three days, newest first, each with its price and the time it was seen.',
@@ -209,8 +209,9 @@ function createPages(ctx) {
 
     // ── the front page ──────────────────────────────────────
 
-    // "Under $20": the most common currency's round limit. A card shows only a fresh, stated price at or below it.
-    const UNDER = { amount: 20, currency: 'USD' };
+    // "Under $20": the limit and the seven-day window are the section's own (domain/listings.js), so the health line
+    // reads the same rows this page lists. A card shows only a fresh, stated price at or below the limit.
+    const UNDER = UNDER_LIMIT;
     const HOME_CARDS = 8;
 
     async function homePage() {
@@ -218,14 +219,14 @@ function createPages(ctx) {
         const fresh = now - config.freshnessMs;
         const [total, sellers, categories, seenDay, endingWeek, cf] = await Promise.all([
             listings.countActive(), listings.sellers(), listings.categories(), listings.seenSince(now - DAY),
-            listings.countEnding(now, now + 7 * DAY), ctx.campaigns ? ctx.campaigns.list({ sort: 'backers', limit: 6 }) : { total: 0, campaigns: [] },
+            listings.countEnding(now, now + ENDING_WINDOW_MS), ctx.campaigns ? ctx.campaigns.list({ sort: 'backers', limit: 6 }) : { total: 0, campaigns: [] },
         ]);
         // A deal shows once: picks and hot lead, the newest follow, and "under $20" skips all of those. "Ending soon"
         // skips only the picks and hot ones (a new deal that ends this week belongs there too). The candidates' cards are
         // read in parallel, then dealt out in that order.
         const [pickRows, upRows, newRows, endRows, underRows] = await Promise.all([
             listings.picks(HOME_CARDS * 2, 0, now), listings.upvoted(HOME_CARDS * 2), listings.newest(HOME_CARDS * 3, 0),
-            listings.endingSoon(now, now + 7 * DAY, HOME_CARDS * 2, 0), listings.under(UNDER.amount, UNDER.currency, fresh, HOME_CARDS * 4),
+            listings.endingSoon(now, now + ENDING_WINDOW_MS, HOME_CARDS * 2, 0), listings.under(UNDER.amount, UNDER.currency, fresh, HOME_CARDS * 4),
         ]);
         const candidates = [];
         const candidateIds = new Set();
