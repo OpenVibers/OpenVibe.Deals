@@ -67,8 +67,11 @@ function createDealFill({ config, catalog, publication, find = null, timeoutMs =
         const photo = body.image_url ? pictureUrl(body.image_url) : null;
         if (body.url && !url) throw new ApiError(422, 'request.invalid', 'Paste a link that starts with https://');
         if (body.image_url && !photo) throw new ApiError(422, 'request.invalid', 'A photo link starts with https://');
-        if (!url && !photo) throw new ApiError(422, 'request.invalid', 'Paste a link to the deal or to a photo of it');
-        return { url, image: photo ? { url: photo } : null, q: words(body.q, 200) || null };
+        // Only the browser's bounded multipart reader supplies image_data_url; the JSON API still accepts links only.
+        const photoData = typeof body.image_data_url === 'string' ? body.image_data_url : null;
+        if (photo && photoData) throw new ApiError(422, 'request.invalid', 'Choose a device photo or a photo link, not both.');
+        if (!url && !photo && !photoData) throw new ApiError(422, 'request.invalid', 'Paste a link to the deal or choose a photo of it');
+        return { url, image: photoData ? { data_url: photoData } : photo ? { url: photo } : null, q: words(body.q, 200) || null };
     }
 
     /** One Find call, ended at the timeout or when `stop` aborts. A failure, a timeout, a stop or an unreadable answer → { error }. */

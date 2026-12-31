@@ -457,11 +457,13 @@ function fillNote(name, f) {
 function fillBox({ csrf, fill }) {
     const r = fill.result;
     const count = r ? Object.keys(r.fields).length : 0;
-    return html`<form method="post" action="/submit/fill" class="card" aria-labelledby="fill-h">${csrfField(csrf)}
-<h2 id="fill-h">Fill it in from a link</h2>
-<p class="meta">Paste the deal's link, a link to a photo of it, or both. OpenVibe Find reads it and fills in the form below, with where each part came from. Nothing is posted until you check it and press Submit deal.</p>
+    return html`<form method="post" action="/submit/fill" enctype="multipart/form-data" class="card" aria-labelledby="fill-h">${csrfField(csrf)}
+<h2 id="fill-h">Fill it in from a link or photo</h2>
+<p class="meta">Paste the deal's link, choose a photo from your device, or paste a photo link. OpenVibe Find reads it and fills in the form below, with where each part came from. Nothing is posted until you check it and press Submit deal.</p>
 <label for="f-url">Link to the deal</label><input id="f-url" name="url" type="url" value="${fill.input.url || ''}">
 <label for="f-photo">Link to a photo (optional)</label><input id="f-photo" name="image_url" type="url" value="${fill.input.image_url || ''}">
+<label for="f-file">Photo from your device (optional)</label><input id="f-file" name="image_file" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="f-file-help">
+<p id="f-file-help" class="meta">JPEG, PNG or WebP, up to 2 MB. Choose a file or a photo link, not both. Your file is used for this private read and is not saved by Deals.</p>
 <button type="submit">Fill in</button>
 </form>
 ${fill.error ? html`<p class="notice error" role="alert">${fill.error}</p>` : ''}
