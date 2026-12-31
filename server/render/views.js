@@ -48,6 +48,21 @@ function ago(ms, now) {
 }
 /** Only http(s) links are ever rendered as links (source URLs come from other services). */
 const safeHref = (u) => (typeof u === 'string' && /^https?:\/\//i.test(u) ? u : null);
+/** A known shoe detail link, never a name-derived URL or a search page. Multiple different pages are ambiguous. */
+function shoePageLink(name, candidates) {
+    if (!name) return '';
+    const pages = new Set();
+    for (const candidate of candidates) {
+        if (typeof candidate !== 'string') continue;
+        try {
+            const u = new URL(candidate);
+            if (u.origin === 'https://open.shoes' && !u.username && !u.password && /^\/shoe\/[a-z0-9-]+\/?$/i.test(u.pathname)) pages.add(u.origin + u.pathname.replace(/\/$/, ''));
+        } catch { /* no page */ }
+    }
+    if (pages.size !== 1) return '';
+    const href = [...pages][0];
+    return html`<p class="shoe-page-link"><span>${name}</span><a data-ov-site href="${href}" aria-label="${name} on OpenVibe.Shoes">OpenVibe.Shoes</a></p>`;
+}
 const timeEl = (ms) => (ms == null ? '' : html`<time datetime="${new Date(ms).toISOString()}">${when(ms)}</time>`);
 
 /**
@@ -361,6 +376,7 @@ ${notice ? html`<p class="notice${notice.error ? ' error' : ''}" role="status">$
 <article class="deal" data-offer="${r.id}">
 <h1>${r.title} ${statusBadge(r)}</h1>
 ${attributionLine(v.attribution)}
+${shoePageLink(v.product && v.product.name, [r.url])}
 ${r.status === 'expired' ? html`<p class="notice">This deal expired${r.expired_at ? html` on ${timeEl(r.expired_at)}` : ''}${r.expired_reason === 'stated_expiry' ? ' (its stated end date passed)' : ''}.</p>` : ''}
 <section class="latest" aria-label="Latest observation">
 ${latestLine(v)}
@@ -436,6 +452,7 @@ function productPage({ pv, urls, elsewhere = '' }) {
     return html`${raw(breadcrumbsHtml([{ name: 'Deals', url: '/' }, { name: p.name }]))}
 <h1>${p.name}</h1>
 ${p.brand ? html`<p class="lede">${p.brand}</p>` : ''}
+${shoePageLink(p.name, [...pv.aliases.filter((a) => a.kind === 'url').map((a) => a.value), ...pv.offers.map((v) => v.root.url)])}
 ${p.description ? html`<p>${p.description}</p>` : ''}
 <h2>Price comparison</h2>
 ${pv.offers.length ? html`<table class="compare" role="table"><caption>Each price is the latest observation of that offer, with its time. Fresh prices with a stated amount come first; stale, unknown and expired ones follow and are never ranked as if they were current.</caption>

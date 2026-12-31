@@ -78,6 +78,8 @@ form.inline button { margin: 0 0 0 8px; padding: 2px 10px; font-size: .85rem; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; }
 .facts dt { color: var(--text-muted, #7386a3); }
 .facts dd { margin: 0; }
+.shoe-page-link { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.shoe-page-link a { display: inline-flex; align-items: center; max-width: 100%; min-width: 44px; min-height: 44px; }
 table.obs, table.compare { width: 100%; border-collapse: collapse; font-size: .92rem; display: block; overflow-x: auto; }
 table.obs th, table.obs td, table.compare th, table.compare td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border, #1f2d47); vertical-align: top; }
 table.obs caption, table.compare caption { text-align: left; color: var(--text-muted, #7386a3); font-size: .85rem; padding: 4px 0; }
