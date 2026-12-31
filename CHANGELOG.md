@@ -8,7 +8,8 @@
   of the groups that hold a pick — a walk up `merged_into`, the same 50 steps `reads.js` walks — and the card says
   "Editors' pick" for such a root (`server/render/views.js`). Nothing is copied or moved: the merged listing is still
   never listed on its own, a removed listing lends no pick, and unmerging gives the pick back to the listing the source
-  named. `test/picks-keep-a-merged-editors-pick.test.js`.
+  named. The three-day rule holds for such a root too: it is listed, counted and dated on the health line while its
+  group was seen in the last three days. `test/picks-keep-a-merged-editors-pick.test.js`.
 
 - Sign in with a passkey on Deals' own origin (WebAuthn Related Origin Requests). The signed-out account line offers
   "Use a passkey" only after `PublicKeyCredential.getClientCapabilities()` reports `relatedOrigins`; the browser

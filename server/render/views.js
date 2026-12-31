@@ -48,6 +48,21 @@ function ago(ms, now) {
 }
 /** Only http(s) links are ever rendered as links (source URLs come from other services). */
 const safeHref = (u) => (typeof u === 'string' && /^https?:\/\//i.test(u) ? u : null);
+/** A known shoe detail link, never a name-derived URL or a search page. Multiple different pages are ambiguous. */
+function shoePageLink(name, candidates) {
+    if (!name) return '';
+    const pages = new Set();
+    for (const candidate of candidates) {
+        if (typeof candidate !== 'string') continue;
+        try {
+            const u = new URL(candidate);
+            if (u.origin === 'https://open.shoes' && !u.username && !u.password && /^\/shoe\/[a-z0-9-]+\/?$/i.test(u.pathname)) pages.add(u.origin + u.pathname.replace(/\/$/, ''));
+        } catch { /* no page */ }
+    }
+    if (pages.size !== 1) return '';
+    const href = [...pages][0];
+    return html`<p class="shoe-page-link"><span>${name}</span><a data-ov-site href="${href}" aria-label="${name} on OpenVibe.Shoes">OpenVibe.Shoes</a></p>`;
+}
 const timeEl = (ms) => (ms == null ? '' : html`<time datetime="${new Date(ms).toISOString()}">${when(ms)}</time>`);
 
 /**
@@ -362,6 +377,7 @@ ${notice ? html`<p class="notice${notice.error ? ' error' : ''}" role="status">$
 <article class="deal" data-offer="${r.id}">
 <h1>${r.title} ${statusBadge(r)}</h1>
 ${attributionLine(v.attribution)}
+${shoePageLink(v.product && v.product.name, [r.url])}
 ${r.status === 'expired' ? html`<p class="notice">This deal expired${r.expired_at ? html` on ${timeEl(r.expired_at)}` : ''}${r.expired_reason === 'stated_expiry' ? ' (its stated end date passed)' : ''}.</p>` : ''}
 <section class="latest" aria-label="Latest observation">
 ${latestLine(v)}
@@ -437,6 +453,7 @@ function productPage({ pv, urls, elsewhere = '' }) {
     return html`${raw(breadcrumbsHtml([{ name: 'Deals', url: '/' }, { name: p.name }]))}
 <h1>${p.name}</h1>
 ${p.brand ? html`<p class="lede">${p.brand}</p>` : ''}
+${shoePageLink(p.name, [...pv.aliases.filter((a) => a.kind === 'url').map((a) => a.value), ...pv.offers.map((v) => v.root.url)])}
 ${p.description ? html`<p>${p.description}</p>` : ''}
 <h2>Price comparison</h2>
 ${pv.offers.length ? html`<table class="compare" role="table"><caption>Each price is the latest observation of that offer, with its time. Fresh prices with a stated amount come first; stale, unknown and expired ones follow and are never ranked as if they were current.</caption>
@@ -458,11 +475,13 @@ function fillNote(name, f) {
 function fillBox({ csrf, fill }) {
     const r = fill.result;
     const count = r ? Object.keys(r.fields).length : 0;
-    return html`<form method="post" action="/submit/fill" class="card" aria-labelledby="fill-h">${csrfField(csrf)}
-<h2 id="fill-h">Fill it in from a link</h2>
-<p class="meta">Paste the deal's link, a link to a photo of it, or both. OpenVibe Find reads it and fills in the form below, with where each part came from. Nothing is posted until you check it and press Submit deal.</p>
+    return html`<form method="post" action="/submit/fill" enctype="multipart/form-data" class="card" aria-labelledby="fill-h">${csrfField(csrf)}
+<h2 id="fill-h">Fill it in from a link or photo</h2>
+<p class="meta">Paste the deal's link, choose a photo from your device, or paste a photo link. OpenVibe Find reads it and fills in the form below, with where each part came from. Nothing is posted until you check it and press Submit deal.</p>
 <label for="f-url">Link to the deal</label><input id="f-url" name="url" type="url" value="${fill.input.url || ''}">
 <label for="f-photo">Link to a photo (optional)</label><input id="f-photo" name="image_url" type="url" value="${fill.input.image_url || ''}">
+<label for="f-file">Photo from your device (optional)</label><input id="f-file" name="image_file" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="f-file-help">
+<p id="f-file-help" class="meta">JPEG, PNG or WebP, up to 2 MB. Choose a file or a photo link, not both. Your file is used for this private read and is not saved by Deals.</p>
 <button type="submit">Fill in</button>
 </form>
 ${fill.error ? html`<p class="notice error" role="alert">${fill.error}</p>` : ''}
