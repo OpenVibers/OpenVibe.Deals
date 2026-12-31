@@ -24,6 +24,7 @@ const seo = require('openvibe-publishing/seo');
 const sharedSeo = require('openvibe-shared/seo');
 const cache = require('openvibe-shared/cache-policy');
 const { SITE_SUMMARY } = require('../render/layout');
+const { ENDING_WINDOW_MS } = require('../domain/listings');
 
 // Offers or products whose page view a list build reads at once (the pool has a handful of connections for everyone).
 const VIEWS_PARALLEL = 8;
@@ -117,8 +118,8 @@ function createDiscoveryRoutes({ config, store, publication, listings }) {
             { path: '/', empty: active === 0, lastmod: newest && newest.created_at },
             { path: '/hot', empty: active === 0, lastmod: newest && newest.created_at },
             { path: '/new', empty: active === 0, lastmod: newest && newest.created_at },
-            { path: '/ending', empty: (await listings.countEnding(now, now + 7 * 86400000)) === 0 },
-            { path: '/picks', empty: (await listings.countPicks()) === 0 },
+            { path: '/ending', empty: (await listings.countEnding(now, now + ENDING_WINDOW_MS)) === 0 },
+            { path: '/picks', empty: (await listings.countPicks(now)) === 0 },
             { path: '/crowdfunding', empty: false },
             { path: '/glossary', empty: false },
         ];
@@ -191,7 +192,7 @@ function createDiscoveryRoutes({ config, store, publication, listings }) {
                 { title: 'Start here', links: [
                     { title: 'Front page', url: abs('/'), note: 'editors\' picks, newest, ending soon, under $20, categories, shops and crowdfunding' },
                     { title: 'Hot deals', url: abs('/hot'), note: 'active deals ranked by signed vote score adjusted for the deal\'s age (hot@1); vote recency adds no bonus' }, { title: 'New deals', url: abs('/new') }, { title: 'Ending soon', url: abs('/ending'), note: 'active deals whose source states an end in the next seven days, soonest first, with or without a stated price or code' },
-                    { title: 'Editors\' picks', url: abs('/picks'), note: 'deals the editors picked, newest first' }, { title: 'Categories', url: abs('/c') }, { title: 'Shops', url: abs('/at') },
+                    { title: 'Editors\' picks', url: abs('/picks'), note: 'deals the editors picked, seen in the last three days, newest first' }, { title: 'Categories', url: abs('/c') }, { title: 'Shops', url: abs('/at') },
                     { title: 'Glossary', url: abs('/glossary'), note: 'the public definitions and approved OpenVibe links' },
                     { title: 'Crowdfunding', url: abs('/crowdfunding'), note: 'one search across Kickstarter, Indiegogo, GoFundMe, Open Collective and more, and open-source campaigns with what they raised (/crowdfunding.json)', html: true },
                 ] },

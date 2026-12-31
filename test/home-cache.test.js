@@ -53,6 +53,30 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
         assert.ok(user.text.includes('Cached deal two'), 'the same deals');
     });
 
+    await check('pick-expiry: a cached build is not reused, and not kept by a browser, past its first pick\'s three days', async () => {
+        const DAY = 86_400_000;
+        const o = await t.submit(alice, { url: 'https://a.example/expiring-pick', title: 'Expiring cached pick', price: '15', currency: 'USD' });
+        await t.ctx.store.db.prepare('UPDATE deal_offers SET staff_pick = true WHERE id = ?').run(o.id);
+        const seen = Number((await t.ctx.store.db.prepare('SELECT latest_observed_at AS at FROM deal_offers WHERE id = ?').get(o.id)).at);
+        const picksOf = (text) => { const at = text.indexOf('id="hm-picks"'); return at < 0 ? '' : text.slice(at, text.indexOf('</section>', at)); };
+        // Seen 3 days minus 1 s ago: the build that shows it is good for one more second.
+        t.clock.advance(seen + 3 * DAY - 1000 - t.clock.now());
+        const built = await t.get('/');
+        assert.ok(picksOf(built.text).includes('Expiring cached pick'), 'shown while seen in the last three days');
+        assert.strictEqual(built.headers.get('cache-control'), 'public, max-age=1, stale-while-revalidate=0', 'a browser keeps it no longer than the pick lasts');
+        t.clock.advance(999);
+        const kept = await t.get('/');
+        assert.strictEqual(kept.text, built.text, '+999 ms: the same build, the pick still inside three days');
+        assert.strictEqual(kept.headers.get('cache-control'), 'public, max-age=0, stale-while-revalidate=0');
+        t.clock.advance(1);
+        const gone = await t.get('/');
+        assert.strictEqual(picksOf(gone.text), '', '+1000 ms: the pick is three days old; the 60 s window does not keep it');
+        assert.ok(gone.text.includes('Expiring cached pick'), 'the deal itself is still on the page, just not as a pick');
+        assert.match(gone.headers.get('cache-control'), /^public, max-age=60, /, 'no pick shown, the usual window');
+        t.clock.advance(1);
+        assert.strictEqual(picksOf((await t.get('/')).text), '', '+1001 ms: still gone');
+    });
+
     await t.close();
     done();
 })().catch((err) => { console.error(err); process.exitCode = 1; });

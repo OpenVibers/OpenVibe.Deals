@@ -8,7 +8,7 @@ const showcase = require('openvibe-shared/showcase');
  *                                shops and crowdfunding, then how it works and questions (render/home.js)
  *   GET  /hot                    hot deals (hot@1 snapshots)          GET /new    newest deals
  *   GET  /ending                 deals whose stated end is in the next 7 days, soonest first
- *   GET  /picks                  deals a source's editors picked      GET /c, /c/:category   deals by category
+ *   GET  /picks                  editors' picks seen in 3 days        GET /c, /c/:category   deals by category
  *   GET  /d/:slug                an offer: latest observation "as of", freshness, price history,
  *                                sources, votes, discussion (…/:slug.json: the same facts as data)
  *   POST /d/:slug/vote           value=up|down|remove                 POST /d/:slug/observe
@@ -47,6 +47,7 @@ const glossaryView = require('../render/glossary');
 const { csrfToken, checkCsrf } = require('../auth/forms');
 const { ApiError, iso, parseAmount, parseCurrency } = require('../domain/values');
 const { ttlCache } = require('./ttl-cache');
+const { PICK_SEEN_MS, ENDING_WINDOW_MS, UNDER_LIMIT } = require('../domain/listings');
 const { leftSignal } = require('./errors');
 
 const PER_PAGE = 25;
@@ -69,16 +70,27 @@ function createPages(ctx) {
 
     // ── helpers ─────────────────────────────────────────────
 
-    function cacheHeaders(req, res, { cacheable, robots, status }) {
+    /**
+     * A page that shows something leaving it at expiresAt (epoch ms: a pick's three days end) may be kept by a browser or
+     * cache only until then: max-age and stale-while-revalidate together stop there (both 0 under a second).
+     */
+    function publicHeaders(expiresAt) {
+        if (expiresAt == null) return cache.htmlHeaders({ maxAge: 60 });
+        const left = Math.max(0, Math.floor((expiresAt - store.now()) / 1000));
+        const maxAge = Math.min(60, left);
+        return cache.htmlHeaders({ maxAge, swr: Math.min(3600, left - maxAge) });
+    }
+
+    function cacheHeaders(req, res, { cacheable, robots, status, expiresAt = null }) {
         res.vary('Cookie');
         res.vary('Authorization');
-        if (cacheable && req.viewer.kind === 'anonymous' && status === 200) res.set('Cache-Control', cache.htmlHeaders({ maxAge: 60 }));
+        if (cacheable && req.viewer.kind === 'anonymous' && status === 200) res.set('Cache-Control', publicHeaders(expiresAt));
         else res.set('Cache-Control', cache.htmlHeaders({ private: true }));
         if (robots && robots !== 'index, follow') res.set('X-Robots-Tag', robots);
     }
 
     function send(req, res, status, page, { cacheable = false } = {}) {
-        cacheHeaders(req, res, { cacheable, robots: page.decision.robots, status });
+        cacheHeaders(req, res, { cacheable, robots: page.decision.robots, status, expiresAt: page.expiresAt });
         // A page with a Markdown twin names it in the Link header, exactly as the agent layer's own responses do.
         if (page.agent) res.set('Link', require('openvibe-shared/agent-layer').linkHeaderTags(page.canonical, `${String(config.baseUrl).replace(/\/+$/, '')}/llms.txt`).header);
         res.status(status).type('html').send(renderPage({ ...page, viewer: req.viewer, config, path: req.originalUrl }));
@@ -146,7 +158,13 @@ function createPages(ctx) {
     const elsewhereFor = (q, here) => related.search(q, { site: 'openvibe.deals', here, limit: 6, timeoutMs: RELATED_WAIT_MS, ...(ctx.relatedFetch ? { fetch: ctx.relatedFetch } : {}) })
         .then((items) => related.render({ items, q, site: 'openvibe.deals', css: ovServe.url('ov-related.css') }))
         .catch(() => '');
-    /** The list pages: each one's path, heading, intro and rows (newest-first unless said). */
+    /** When the first of these pick rows leaves the picks (null: none): a page showing them is good until then. */
+    const picksExpireAt = (rows) => (rows.length ? Math.min(...rows.map((o) => o.pick_seen_at + PICK_SEEN_MS)) : null);
+
+    /**
+     * The list pages: each one's path, heading, intro and rows (newest-first unless said). count(now) and rows(n, off,
+     * now) get the one time listPage read, so a cutoff that passes between the two reads cannot split them.
+     */
     const LISTS = {
         hot: { path: '/hot', heading: 'Hot deals', intro: 'Ranked by community vote score and how long ago each deal was first seen. Every price shows when it was observed.',
             // UI note #192 (12-08): the formula's name led the intro; it is the fold's, under it, said in words first.
@@ -156,19 +174,23 @@ function createPages(ctx) {
             count: async () => await listings.countActive(), rows: async (n, off) => await listings.newest(n, off), empty: 'No deals have been posted yet. Submit the first one.' },
         ending: { path: '/ending', heading: 'Deals ending soon', intro: 'Deals whose source states an end in the next seven days, soonest first. A deal with no stated end is never listed here.',
             description: 'Deals whose source states an end in the next seven days, soonest first. Price and observation time are shown when available.',
-            count: async () => await listings.countEnding(store.now(), store.now() + 7 * DAY), rows: async (n, off) => await listings.endingSoon(store.now(), store.now() + 7 * DAY, n, off), empty: 'No deal states an end in the next seven days.' },
-        picks: { path: '/picks', heading: 'Editors\' picks', intro: 'Deals a source\'s editors marked as their picks (DealNews\' staff picks), newest first.',
-            description: 'Deals picked by DealNews\' editors, newest first, each with its price and the time it was seen.',
-            count: async () => await listings.countPicks(), rows: async (n, off) => await listings.picks(n, off), empty: 'No picks right now.' },
+            count: async (now) => await listings.countEnding(now, now + ENDING_WINDOW_MS), rows: async (n, off, now) => await listings.endingSoon(now, now + ENDING_WINDOW_MS, n, off), empty: 'No deal states an end in the next seven days.' },
+        // Only picks seen in the last three days (listings PICK_SEEN_MS): fewer, or none, rather than old ones.
+        picks: { path: '/picks', heading: 'Editors\' picks', intro: 'Deals a source\'s editors marked as their picks (DealNews\' staff picks), seen in the last three days, newest first.',
+            description: 'Deals picked by DealNews\' editors and seen in the last three days, newest first, each with its price and the time it was seen.',
+            count: async (now) => await listings.countPicks(now), rows: async (n, off, now) => await listings.picks(n, off, now), empty: 'No pick was seen in the last three days.',
+            expiresAt: picksExpireAt },
     };
 
     async function listPage(kind, page = 1) {
         const L = LISTS[kind];
         const path = L.path;
-        const total = await L.count();
+        const now = store.now();
+        const total = await L.count(now);
         const pager = ssr.paginate({ page, perPage: PER_PAGE, total, href: (p) => (p === 1 ? path : `${path}?page=${p}`) });
         if (pager.outOfRange && total) return null;
-        const list = await publication.offerViews(await L.rows(PER_PAGE, pager.offset));
+        const rows = await L.rows(PER_PAGE, pager.offset, now);
+        const list = await publication.offerViews(rows, now);
         const canonical = seo.canonicalUrl(config.baseUrl, pager.page === 1 ? path : `${path}?page=${pager.page}`, { query: ['page'] });
         return {
             agent: true,
@@ -181,13 +203,15 @@ function createPages(ctx) {
             prev: pager.prev ? pager.prev.href : null,
             next: pager.next ? pager.next.href : null,
             body: views.offerList({ heading: L.heading, intro: L.intro, explain: L.explain, views: list, pager, urls, tabs: views.tabs(kind), empty: L.empty }),
+            expiresAt: L.expiresAt ? L.expiresAt(rows) : null,
         };
     }
 
     // ── the front page ──────────────────────────────────────
 
-    // "Under $20": the most common currency's round limit. A card shows only a fresh, stated price at or below it.
-    const UNDER = { amount: 20, currency: 'USD' };
+    // "Under $20": the limit and the seven-day window are the section's own (domain/listings.js), so the health line
+    // reads the same rows this page lists. A card shows only a fresh, stated price at or below the limit.
+    const UNDER = UNDER_LIMIT;
     const HOME_CARDS = 8;
 
     async function homePage() {
@@ -195,14 +219,14 @@ function createPages(ctx) {
         const fresh = now - config.freshnessMs;
         const [total, sellers, categories, seenDay, endingWeek, cf] = await Promise.all([
             listings.countActive(), listings.sellers(), listings.categories(), listings.seenSince(now - DAY),
-            listings.countEnding(now, now + 7 * DAY), ctx.campaigns ? ctx.campaigns.list({ sort: 'backers', limit: 6 }) : { total: 0, campaigns: [] },
+            listings.countEnding(now, now + ENDING_WINDOW_MS), ctx.campaigns ? ctx.campaigns.list({ sort: 'backers', limit: 6 }) : { total: 0, campaigns: [] },
         ]);
         // A deal shows once: picks and hot lead, the newest follow, and "under $20" skips all of those. "Ending soon"
         // skips only the picks and hot ones (a new deal that ends this week belongs there too). The candidates' cards are
         // read in parallel, then dealt out in that order.
         const [pickRows, upRows, newRows, endRows, underRows] = await Promise.all([
-            listings.picks(HOME_CARDS * 2, 0), listings.upvoted(HOME_CARDS * 2), listings.newest(HOME_CARDS * 3, 0),
-            listings.endingSoon(now, now + 7 * DAY, HOME_CARDS * 2, 0), listings.under(UNDER.amount, UNDER.currency, fresh, HOME_CARDS * 4),
+            listings.picks(HOME_CARDS * 2, 0, now), listings.upvoted(HOME_CARDS * 2), listings.newest(HOME_CARDS * 3, 0),
+            listings.endingSoon(now, now + ENDING_WINDOW_MS, HOME_CARDS * 2, 0), listings.under(UNDER.amount, UNDER.currency, fresh, HOME_CARDS * 4),
         ]);
         const candidates = [];
         const candidateIds = new Set();
@@ -223,6 +247,9 @@ function createPages(ctx) {
             return out;
         };
         const picks = await take(pickRows);
+        // The build is good until its first shown pick leaves the picks (ttlCache and the response's max-age stop there).
+        const shownPicks = new Set(picks.map((v) => v.root.id));
+        const expiresAt = picksExpireAt(pickRows.filter((o) => shownPicks.has(o.id)));
         const upvoted = await take(upRows);
         const latest = await take(newRows, { into: [shown] });
         const ending = await take(endRows, { skip: top, into: [shown] });
@@ -257,6 +284,7 @@ function createPages(ctx) {
             ]),
             bodyClass: 'home',
             body: home.homePage(data, urls),
+            expiresAt,
         };
     }
 
@@ -266,10 +294,12 @@ function createPages(ctx) {
     // window one background rebuild runs and readers keep the last copy for at most three minutes.
     // Both builds below carry no viewer: any reader may reuse the data, send() renders the layout per request,
     // and cacheHeaders() marks only an ANONYMOUS response public, max-age=60 (signed-in stays private).
+    // A build showing a pick is never reused, fresh or stale, once that pick's three days are over (page.expiresAt).
     const homeData = ttlCache(homePage, {
         ttlMs: config.homeTtlMs,
         maxStaleMs: 3 * 60 * 1000,
         now: store.now,
+        expiresAt: (page) => page.expiresAt,
     });
 
     // /hot's first page is the front page's "Hot right now" strip with its own pager: the same

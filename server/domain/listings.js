@@ -10,12 +10,12 @@
  *   store    a store's offers, expired ones included and marked
  *   category active offers in one category as their source states it (migration 0007), newest first
  *   ending   active offers whose STATED end falls in a window, soonest first (an unknown end is never assumed)
- *   picks    active offers a source's editors picked (staff_pick), newest first
+ *   picks    active offers a source's editors picked (staff_pick) and seen in the last PICK_SEEN_MS, newest first
  *   upvoted  active offers whose latest hotness is above zero (people voted them up), hottest first
  *   under    active offers whose latest observation states a price at or below a limit in one currency
  */
 const { tokens } = require('./values');
-const { UNDER_OLD, UNDER_LATEST, PENDING_OFFERS } = require('./latest-prices');
+const { UNDER_OLD, UNDER_LATEST, UNDER_NEWEST_OLD, UNDER_NEWEST_LATEST, PENDING_OFFERS } = require('./latest-prices');
 const { ttlCache } = require('../http/ttl-cache');
 
 /** Search bounds: a search runs a LIKE scan per word, so a caller cannot grow the work without limit. */
@@ -71,6 +71,62 @@ function searchRank(words, t) {
     return { sql: `(${terms.join(' + ')})`, params };
 }
 
+const DAY = 86_400_000;
+
+/** The front page's "Ending soon" window: a stated end in the next seven days (pages.js, /ending). */
+const ENDING_WINDOW_MS = 7 * DAY;
+/** The front page's "Under $20" limit: the most common currency's round limit (pages.js; a card shows a fresh stated price). */
+const UNDER_LIMIT = Object.freeze({ amount: 20, currency: 'USD' });
+/** The limit as the page prints it ("$20"); null when it cannot be formatted. */
+const underAmount = (limit = UNDER_LIMIT) => {
+    try { return new Intl.NumberFormat('en-US', { style: 'currency', currency: limit.currency, maximumFractionDigits: 0 }).format(limit.amount); }
+    catch { return null; }
+};
+/** The freshness window a caller that names none means (config.js's own default, never a second copy of it). */
+const DEFAULT_FRESHNESS_MS = require('../config').load({}).freshnessMs;
+
+/**
+ * 12-31 (owner, plan follow-up): an editors' pick shows only when it was SEEN in the last three days: the newest
+ * observation its card can show is newer than that. An older pick is not shown at all, on the front page or /picks, so
+ * the section has fewer cards or none rather than last week's. The card reads the whole merge group (every offer whose
+ * merged_into chain ends at the pick, reads.js q.group, also two merges deep) and only observations from sources that
+ * are not removed (reads.js q.latest: a withdrawn Sources item's price is not shown), so "seen" is asked of exactly those
+ * observations, not of the per-offer projection (which counts removed sources and only one offer).
+ */
+const PICK_SEEN_MS = 3 * DAY;
+/** When the pick o was last seen (epoch ms, null: never), by the rule above; the list, its count and the health line share it. */
+const groupSeenAt = (o) => `(WITH RECURSIVE g(id, depth) AS (SELECT ${o}.id, 0
+        UNION SELECT m.id, g.depth + 1 FROM deal_offers m JOIN g ON m.merged_into = g.id WHERE g.depth < 50)
+    SELECT MAX(p.observed_at) FROM deal_price_observations p JOIN deal_offer_sources s ON s.id = p.source_id
+     WHERE p.offer_id IN (SELECT id FROM g) AND s.removed_at IS NULL)`;
+const PICK_ROWS = `SELECT o.*, ${groupSeenAt('o')} AS pick_seen_at FROM deal_offers o
+    WHERE o.staff_pick = true AND o.status = 'active' AND o.merged_into IS NULL`;
+/**
+ * Listed picks carry pick_seen_at: a pick leaves the section at pick_seen_at + PICK_SEEN_MS, so a cached page that shows
+ * it is reused or kept by a browser no longer than that.
+ */
+const PICKS = `SELECT * FROM (${PICK_ROWS}) o WHERE o.pick_seen_at > @seen`;
+/** Ending soon's own rows: active canonical offers whose STATED end falls in the window the page passes (from, to). */
+const ENDING_ROWS = `status = 'active' AND merged_into IS NULL AND expires_at > ? AND expires_at <= ?`;
+/** Hot right now's own rows: active canonical offers whose latest hotness is above zero (people voted them up). */
+const HOT_ROWS = `o.status = 'active' AND o.merged_into IS NULL AND o.hot_latest > 0`;
+/**
+ * When each front-page section's newest entry came into it (null: the section has none); the health line reads it.
+ * Every section is dated by its own clock, over exactly the rows its own list reads:
+ *   picks   the newest pick seen (PICK_ROWS: the observation its card shows)
+ *   newest  the newest deal posted
+ *   ending  the latest time a deal came into the seven-day window: posted into it, or its stated end came within it
+ *   hot     the newest up-vote on a deal in the section (its merge group's votes are what make a deal hot)
+ * Under $20 is asked separately (UNDER_NEWEST_*): its rows come from the projection or, while that is filling, its
+ * fallback. Parameters: the ending window (from, to), as q.ending reads it.
+ */
+const SECTION_NEWEST = `WITH RECURSIVE hot_groups(id, depth) AS (SELECT o.id, 0 FROM deal_offers o WHERE ${HOT_ROWS}
+        UNION SELECT m.id, hot_groups.depth + 1 FROM deal_offers m JOIN hot_groups ON m.merged_into = hot_groups.id WHERE hot_groups.depth < 50)
+    SELECT (SELECT MAX(pick_seen_at) FROM (${PICK_ROWS}) o) AS picks,
+        (SELECT MAX(created_at) FROM deal_offers WHERE status = 'active' AND merged_into IS NULL) AS newest,
+        (SELECT MAX(GREATEST(created_at, expires_at - ${ENDING_WINDOW_MS})) FROM deal_offers WHERE ${ENDING_ROWS}) AS ending,
+        (SELECT MAX(v.updated_at) FROM deal_votes v WHERE v.value = 1 AND v.offer_id IN (SELECT id FROM hot_groups)) AS hot`;
+
 /**
  * The newest list's key: "<created_at>.<seq>" of the last row a reader saw. The next page is the rows after it in
  * the list's own order, read from migration 0024's index, instead of every row before it again (OFFSET).
@@ -90,6 +146,7 @@ function parseNewestKey(text) {
  */
 function createListings({ store, countTtlMs = 0 }) {
     const { db } = store;
+    const clock = store.now || Date.now;
     const q = {
         // An offer's latest hotness is on the offer (hot_latest, kept by hotness.js; migration 0010's index matches this order).
         hot: db.prepare(`SELECT o.*, o.hot_latest AS hot FROM deal_offers o
@@ -128,12 +185,15 @@ function createListings({ store, countTtlMs = 0 }) {
         categories: db.prepare(`SELECT category, COUNT(*) AS n, MAX(created_at) AS latest FROM deal_offers WHERE category IS NOT NULL AND status = 'active' AND merged_into IS NULL GROUP BY category ORDER BY n DESC, category LIMIT 1000`),
         byCategory: db.prepare(`SELECT * FROM deal_offers WHERE category = ? AND status = 'active' AND merged_into IS NULL ORDER BY created_at DESC, seq DESC LIMIT ? OFFSET ?`),
         countCategory: db.prepare(`SELECT COUNT(*) AS n FROM deal_offers WHERE category = ? AND status = 'active' AND merged_into IS NULL`),
-        ending: db.prepare(`SELECT * FROM deal_offers WHERE status = 'active' AND merged_into IS NULL AND expires_at > ? AND expires_at <= ? ORDER BY expires_at, seq LIMIT ? OFFSET ?`),
-        countEnding: db.prepare(`SELECT COUNT(*) AS n FROM deal_offers WHERE status = 'active' AND merged_into IS NULL AND expires_at > ? AND expires_at <= ?`),
-        picks: db.prepare(`SELECT * FROM deal_offers WHERE staff_pick = true AND status = 'active' AND merged_into IS NULL ORDER BY created_at DESC, seq DESC LIMIT ? OFFSET ?`),
-        countPicks: db.prepare(`SELECT COUNT(*) AS n FROM deal_offers WHERE staff_pick = true AND status = 'active' AND merged_into IS NULL`),
+        ending: db.prepare(`SELECT * FROM deal_offers WHERE ${ENDING_ROWS} ORDER BY expires_at, seq LIMIT ? OFFSET ?`),
+        countEnding: db.prepare(`SELECT COUNT(*) AS n FROM deal_offers WHERE ${ENDING_ROWS}`),
+        picks: db.prepare(`${PICKS} ORDER BY o.created_at DESC, o.seq DESC LIMIT @limit OFFSET @offset`),
+        countPicks: db.prepare(`SELECT COUNT(*) AS n FROM (${PICKS}) c`),
+        sectionNewest: db.prepare(SECTION_NEWEST),
+        sectionUnder: db.prepare(UNDER_NEWEST_LATEST),
+        sectionUnderOld: db.prepare(UNDER_NEWEST_OLD),
         upvoted: db.prepare(`SELECT o.*, o.hot_latest AS hot FROM deal_offers o
-                             WHERE o.status = 'active' AND o.merged_into IS NULL AND o.hot_latest > 0 ORDER BY o.hot_latest DESC, o.created_at DESC, o.seq DESC LIMIT ?`),
+                             WHERE ${HOT_ROWS} ORDER BY o.hot_latest DESC, o.created_at DESC, o.seq DESC LIMIT ?`),
         // The latest observation of each offer (the one a card shows), when it states a price in this currency at or below the limit.
         under: db.prepare(UNDER_LATEST),
         underOld: db.prepare(UNDER_OLD),
@@ -189,8 +249,25 @@ function createListings({ store, countTtlMs = 0 }) {
         countCategory: async (category) => Number((await q.countCategory.get(category)).n),
         endingSoon: async (from, to, limit, offset = 0) => await q.ending.all(from, to, limit, offset),
         countEnding: async (from, to) => Number((await q.countEnding.get(from, to)).n),
-        picks: async (limit, offset = 0) => await q.picks.all(limit, offset),
-        countPicks: async () => Number((await q.countPicks.get()).n),
+        /**
+         * The picks seen after now - PICK_SEEN_MS (now: the store's clock), each with pick_seen_at (epoch ms). A page that
+         * counts and lists passes one now to both, so the count and the rows use the same cutoff.
+         */
+        picks: async (limit, offset = 0, now = clock()) => (await q.picks.all({ seen: now - PICK_SEEN_MS, limit, offset }))
+            .map((r) => ({ ...r, pick_seen_at: r.pick_seen_at == null ? null : Number(r.pick_seen_at) })),
+        countPicks: async (now = clock()) => Number((await q.countPicks.get({ seen: now - PICK_SEEN_MS })).n),
+        /**
+         * { picks, newest, ending, hot, under }: when each front-page section's newest entry came into it (epoch ms,
+         * null when the section has none). `now` is the page's own time and `freshnessMs` its freshness window
+         * (config.freshnessMs), so the health line dates exactly the rows the page lists.
+         */
+        sectionNewest: async ({ now = clock(), freshnessMs = DEFAULT_FRESHNESS_MS } = {}) => {
+            const r = await q.sectionNewest.get(now, now + ENDING_WINDOW_MS);
+            const pending = (await q.pricePending.get()).pending;
+            const under = await (pending ? q.sectionUnderOld : q.sectionUnder).get(UNDER_LIMIT.amount, UNDER_LIMIT.currency, now - freshnessMs);
+            const at = (v) => (v == null ? null : Number(v));
+            return { picks: at(r.picks), newest: at(r.newest), ending: at(r.ending), hot: at(r.hot), under: at(under.seen_at) };
+        },
         upvoted: async (limit) => await q.upvoted.all(limit),
         under: async (max, currency, observedAfter, limit) => {
             const query = (await q.pricePending.get()).pending ? q.underOld : q.under;
@@ -204,4 +281,4 @@ function createListings({ store, countTtlMs = 0 }) {
 /** "Best Buy" → "best-buy", "Target.com" → "target-com": a seller's address under /at/ (and a category's under /c/). */
 const sellerSlug = (name) => String(name || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
 
-module.exports = { createListings, sellerSlug, newestKey, parseNewestKey };
+module.exports = { createListings, sellerSlug, newestKey, parseNewestKey, PICK_SEEN_MS, ENDING_WINDOW_MS, UNDER_LIMIT, underAmount };
