@@ -49,6 +49,7 @@ const { ApiError, iso, parseAmount, parseCurrency } = require('../domain/values'
 const { ttlCache } = require('./ttl-cache');
 const { PICK_SEEN_MS, ENDING_WINDOW_MS, UNDER_LIMIT } = require('../domain/listings');
 const { leftSignal } = require('./errors');
+const { BODY_MAX, photoForm, photoDataUrl } = require('./fill-photo');
 
 const PER_PAGE = 25;
 class GlossaryUnavailable extends Error {}
@@ -66,6 +67,21 @@ function createPages(ctx) {
     const B = (name) => actorLimits.budget(name);
     const urls = { offerPath: publication.offerPath, productPath: publication.productPath, storePath: publication.storePath, sellerPath: publication.sellerPath, categoryPath: publication.categoryPath, abs: publication.abs };
     const form = express.urlencoded({ extended: false, limit: '32kb' });
+    const multipart = express.raw({ type: 'multipart/form-data', limit: BODY_MAX, inflate: false });
+    const fillForm = (req, res, next) => {
+        if (!req.is('multipart/form-data')) return form(req, res, next);
+        multipart(req, res, async (err) => {
+            if (err) return messagePage(req, res, err.status === 413 ? 413 : 400, 'Could not read the photo', err.status === 413 ? 'Choose a photo of 2 MB or less.' : 'Open the submit page and try again.', { href: '/submit', label: 'Back' });
+            try {
+                const parsed = await photoForm(req.body, req.headers['content-type']);
+                req.body = parsed.fields; req.fillPhoto = parsed.photo;
+                next();
+            } catch {
+                req.body = {};
+                messagePage(req, res, 400, 'Could not read the photo', 'Choose one photo and try again.', { href: '/submit', label: 'Back' });
+            }
+        });
+    };
     const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
     // ── helpers ─────────────────────────────────────────────
@@ -717,14 +733,17 @@ function createPages(ctx) {
     // Fill in the form from a link or a photo (OpenVibe Find, domain/deal-fill.js): behind DEALS_FIND, off by default.
     // Nothing is posted: the filled form comes back with where each field came from, for the person to check.
     const fillState = (input = {}, result = null, error = null) => (dealFill.enabled() ? { input, result, error } : null);
-    router.post('/submit/fill', (req, res, next) => (dealFill.enabled() ? next() : notFound(req, res)), B('deals.offer.fill'), form, wrap(async (req, res) => {
+    router.post('/submit/fill', (req, res, next) => (dealFill.enabled() ? next() : notFound(req, res)), B('deals.offer.fill'), fillForm, wrap(async (req, res) => {
         if (!formGuard(req, res, '/submit')) return;
         const b = req.body || {};
         const input = { url: typeof b.url === 'string' ? b.url.slice(0, 2048) : '', image_url: typeof b.image_url === 'string' ? b.image_url.slice(0, 2048) : '' };
         // The person leaves while it reads: the paid read stops (unless the same person still waits for it).
         const left = leftSignal(res);
         try {
-            const r = await dealFill.fill(req.viewer.subject, input, { signal: left });
+            const photo = req.fillPhoto; delete req.fillPhoto;
+            if (photo && input.image_url) throw new ApiError(422, 'request.invalid', 'Choose a device photo or a photo link, not both.');
+            const dataUrl = await photoDataUrl(photo);
+            const r = await dealFill.fill(req.viewer.subject, { ...input, ...(dataUrl ? { image_data_url: dataUrl } : {}) }, { signal: left });
             const values = Object.fromEntries(Object.entries(r.fields).map(([k, f]) => [k, f.value]));
             send(req, res, 200, { title: 'Submit a deal', decision: pageDecision('/submit', { indexable: false }), body: views.submitForm({ csrf: csrf(req), values: { ...values, url: r.url || '' }, fill: fillState(input, r) }) });
         } catch (err) {

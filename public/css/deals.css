@@ -30,6 +30,8 @@ label { display: block; margin: 10px 0 4px; font-weight: 600; font-size: .95rem;
 label input[type=checkbox] { margin-right: 6px; }
 input, textarea, select { width: 100%; font: inherit; color: var(--text-primary); background: var(--bg-input, #0d1424); border: 1px solid var(--border-light, #2c3d5c); border-radius: 6px; padding: 8px 10px; }
 input[type=checkbox] { width: auto; }
+#f-file { box-sizing: border-box; min-width: 0; min-height: 44px; }
+#f-file::file-selector-button { font: inherit; color: var(--text-primary); background: var(--bg-card); border: 0; min-height: 44px; padding: 8px; margin-right: 8px; cursor: pointer; }
 textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 15px; }
 button, .button { display: inline-block; margin-top: 10px; font: inherit; font-weight: 600; background: var(--accent-strong, var(--accent, #3472d8)); color: var(--on-accent-strong, var(--on-accent, #fff)); border: 0; border-radius: 6px; padding: 8px 16px; cursor: pointer; text-decoration: none; }
 button.danger { background: var(--danger, #ef4444); }
