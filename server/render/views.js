@@ -161,7 +161,8 @@ function sparkline(t) {
 /** What the people who voted said, and the band it puts the deal in (market outcome 5). */
 function bandOf(v) {
     const r = v.root;
-    if (r.staff_pick) return ['pick', 'Editors\' pick'];
+    // group_pick: a listing the source picked that was merged into this one (listings.js PICK_ROOTS); the pick is the group's.
+    if (r.staff_pick || r.group_pick) return ['pick', 'Editors\' pick'];
     if (v.tally && v.tally.up >= 5) return ['popular', 'Popular'];
     if (r.created_at && v.now - Number(r.created_at) < 24 * 3_600_000) return ['new', 'New today'];
     return null;

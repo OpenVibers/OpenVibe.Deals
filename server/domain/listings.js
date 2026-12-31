@@ -10,7 +10,7 @@
  *   store    a store's offers, expired ones included and marked
  *   category active offers in one category as their source states it (migration 0007), newest first
  *   ending   active offers whose STATED end falls in a window, soonest first (an unknown end is never assumed)
- *   picks    active offers a source's editors picked (staff_pick), newest first
+ *   picks    active offers whose merge group holds a source's editors' pick (staff_pick), newest first
  *   upvoted  active offers whose latest hotness is above zero (people voted them up), hottest first
  *   under    active offers whose latest observation states a price at or below a limit in one currency
  */
@@ -84,6 +84,23 @@ function parseNewestKey(text) {
 }
 
 /**
+ * The roots of the groups that hold an editors' pick. A merge moves nothing, so the statement stays on the listing the
+ * source named and the deal is listed under the offer its group resolves to — an editors' pick merged into a duplicate
+ * used to vanish from /picks and the front page, because the list asked only for rows that were picks themselves.
+ * Walking up from the picks (a handful of rows, one key lookup a step, the same 50 steps reads.js walks) costs far less
+ * than walking down from every root. A removed listing lends nothing: a moderator's removal is not undone by a merge.
+ * The roots are the rows whose pointer is empty, so the list's own `merged_into IS NULL` only repeats what is known here
+ * — it is kept because it lets the planner use migration 0024's partial index. An id and the pointer are both
+ * `COLLATE "C"` (migration 0001), so each step is a "C"-to-"C" lookup the key index serves, whatever the database's own
+ * collation is.
+ */
+const PICK_ROOTS = `WITH RECURSIVE up(id, parent, depth) AS (
+            SELECT id, merged_into, 0 FROM deal_offers WHERE staff_pick = true AND status <> 'disabled'
+            UNION ALL
+            SELECT u.parent, o.merged_into, u.depth + 1 FROM up u JOIN deal_offers o ON o.id = u.parent WHERE u.parent IS NOT NULL AND u.depth < 50
+        ) SELECT id FROM up WHERE parent IS NULL`;
+
+/**
  * countTtlMs: how long the active count that decorates a page ("N deals") is remembered (config.countTtlMs; 0 = every
  * read counts). One count runs at a time and its readers share it; a count that failed is not remembered, so a reader
  * gets the error, never a zero.
@@ -130,8 +147,8 @@ function createListings({ store, countTtlMs = 0 }) {
         countCategory: db.prepare(`SELECT COUNT(*) AS n FROM deal_offers WHERE category = ? AND status = 'active' AND merged_into IS NULL`),
         ending: db.prepare(`SELECT * FROM deal_offers WHERE status = 'active' AND merged_into IS NULL AND expires_at > ? AND expires_at <= ? ORDER BY expires_at, seq LIMIT ? OFFSET ?`),
         countEnding: db.prepare(`SELECT COUNT(*) AS n FROM deal_offers WHERE status = 'active' AND merged_into IS NULL AND expires_at > ? AND expires_at <= ?`),
-        picks: db.prepare(`SELECT * FROM deal_offers WHERE staff_pick = true AND status = 'active' AND merged_into IS NULL ORDER BY created_at DESC, seq DESC LIMIT ? OFFSET ?`),
-        countPicks: db.prepare(`SELECT COUNT(*) AS n FROM deal_offers WHERE staff_pick = true AND status = 'active' AND merged_into IS NULL`),
+        picks: db.prepare(`SELECT o.*, true AS group_pick FROM deal_offers o WHERE o.status = 'active' AND o.merged_into IS NULL AND o.id IN (${PICK_ROOTS}) ORDER BY o.created_at DESC, o.seq DESC LIMIT ? OFFSET ?`),
+        countPicks: db.prepare(`SELECT COUNT(*) AS n FROM deal_offers o WHERE o.status = 'active' AND o.merged_into IS NULL AND o.id IN (${PICK_ROOTS})`),
         upvoted: db.prepare(`SELECT o.*, o.hot_latest AS hot FROM deal_offers o
                              WHERE o.status = 'active' AND o.merged_into IS NULL AND o.hot_latest > 0 ORDER BY o.hot_latest DESC, o.created_at DESC, o.seq DESC LIMIT ?`),
         // The latest observation of each offer (the one a card shows), when it states a price in this currency at or below the limit.

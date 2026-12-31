@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- An editors' pick merged into a duplicate stays a pick (`server/domain/listings.js`): `/picks`, the front page and
+  `/sitemap-pages.xml` asked only for rows that were picks themselves, so a pick a moderator merged into a duplicate
+  vanished from all three, and the surviving offer appeared only if it was a pick too. The list now asks for the roots
+  of the groups that hold a pick — a walk up `merged_into`, the same 50 steps `reads.js` walks — and the card says
+  "Editors' pick" for such a root (`server/render/views.js`). Nothing is copied or moved: the merged listing is still
+  never listed on its own, a removed listing lends no pick, and unmerging gives the pick back to the listing the source
+  named. `test/picks-keep-a-merged-editors-pick.test.js`.
+
 - Sign in with a passkey on Deals' own origin (WebAuthn Related Origin Requests). The signed-out account line offers
   "Use a passkey" only after `PublicKeyCredential.getClientCapabilities()` reports `relatedOrigins`; the browser
   ceremony is brokered by `POST /auth/passkey/options` and `/verify` (SDK 0.151.0) with Deals' OAuth client, and
