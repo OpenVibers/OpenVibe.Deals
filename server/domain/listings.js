@@ -74,28 +74,28 @@ function searchRank(words, t) {
 const DAY = 86_400_000;
 
 /**
- * 12-31 (owner, plan follow-up): an editors' pick shows only when it was SEEN in the last three days: its latest
- * observation, or one of a deal merged into it (the card shows the group's), is newer than that. An older pick is not
- * shown at all, on the front page or /picks, so the section has fewer cards or none rather than last week's. An offer
- * whose latest-price projection is not filled yet (made before migration 0018's backfill finished) is asked of its
- * observations directly, so it is neither dropped nor kept on a guess.
+ * 12-31 (owner, plan follow-up): an editors' pick shows only when it was SEEN in the last three days: the newest
+ * observation its card can show is newer than that. An older pick is not shown at all, on the front page or /picks, so
+ * the section has fewer cards or none rather than last week's. The card reads the whole merge group (every offer whose
+ * merged_into chain ends at the pick, reads.js q.group, also two merges deep) and only observations from sources that
+ * are not removed (reads.js q.latest: a withdrawn Sources item's price is not shown), so "seen" is asked of exactly those
+ * observations, not of the per-offer projection (which counts removed sources and only one offer).
  */
 const PICK_SEEN_MS = 3 * DAY;
-const seenAfter = (o) => `EXISTS (SELECT 1 FROM deal_offers m WHERE (m.id = ${o}.id OR m.merged_into = ${o}.id) AND CASE WHEN m.latest_price_ready
-    THEN m.latest_observed_at > @seen ELSE EXISTS (SELECT 1 FROM deal_price_observations p WHERE p.offer_id = m.id AND p.observed_at > @seen) END)`;
-const PICKS_WHERE = `o.staff_pick = true AND o.status = 'active' AND o.merged_into IS NULL AND ${seenAfter('o')}`;
+/** When the pick o was last seen (epoch ms, null: never), by the rule above; the list, its count and the health line share it. */
+const groupSeenAt = (o) => `(WITH RECURSIVE g(id, depth) AS (SELECT ${o}.id, 0
+        UNION SELECT m.id, g.depth + 1 FROM deal_offers m JOIN g ON m.merged_into = g.id WHERE g.depth < 50)
+    SELECT MAX(p.observed_at) FROM deal_price_observations p JOIN deal_offer_sources s ON s.id = p.source_id
+     WHERE p.offer_id IN (SELECT id FROM g) AND s.removed_at IS NULL)`;
+const PICK_ROWS = `SELECT o.*, ${groupSeenAt('o')} AS pick_seen_at FROM deal_offers o
+    WHERE o.staff_pick = true AND o.status = 'active' AND o.merged_into IS NULL`;
 /**
- * When a listed pick was last seen, by the same rule as seenAfter (epoch ms): it leaves the section at
- * pick_seen_at + PICK_SEEN_MS, so a cached page that shows it is reused or kept by a browser no longer than that.
+ * Listed picks carry pick_seen_at: a pick leaves the section at pick_seen_at + PICK_SEEN_MS, so a cached page that shows
+ * it is reused or kept by a browser no longer than that.
  */
-const PICK_SEEN_AT = `(SELECT MAX(CASE WHEN m.latest_price_ready THEN m.latest_observed_at
-    ELSE (SELECT MAX(p.observed_at) FROM deal_price_observations p WHERE p.offer_id = m.id) END)
-    FROM deal_offers m WHERE m.id = o.id OR m.merged_into = o.id) AS pick_seen_at`;
+const PICKS = `SELECT * FROM (${PICK_ROWS}) o WHERE o.pick_seen_at > @seen`;
 /** When each front-page section's newest entry is from (null: it has none); the health line reads it. */
-const SECTION_NEWEST = `SELECT
-    (SELECT MAX(CASE WHEN m.latest_price_ready THEN m.latest_observed_at ELSE (SELECT MAX(p.observed_at) FROM deal_price_observations p WHERE p.offer_id = m.id) END)
-       FROM deal_offers o JOIN deal_offers m ON m.id = o.id OR m.merged_into = o.id
-      WHERE o.staff_pick = true AND o.status = 'active' AND o.merged_into IS NULL) AS picks,
+const SECTION_NEWEST = `SELECT (SELECT MAX(pick_seen_at) FROM (${PICK_ROWS}) o) AS picks,
     (SELECT MAX(created_at) FROM deal_offers WHERE status = 'active' AND merged_into IS NULL) AS newest`;
 
 /**
@@ -158,8 +158,8 @@ function createListings({ store, countTtlMs = 0 }) {
         countCategory: db.prepare(`SELECT COUNT(*) AS n FROM deal_offers WHERE category = ? AND status = 'active' AND merged_into IS NULL`),
         ending: db.prepare(`SELECT * FROM deal_offers WHERE status = 'active' AND merged_into IS NULL AND expires_at > ? AND expires_at <= ? ORDER BY expires_at, seq LIMIT ? OFFSET ?`),
         countEnding: db.prepare(`SELECT COUNT(*) AS n FROM deal_offers WHERE status = 'active' AND merged_into IS NULL AND expires_at > ? AND expires_at <= ?`),
-        picks: db.prepare(`SELECT o.*, ${PICK_SEEN_AT} FROM deal_offers o WHERE ${PICKS_WHERE} ORDER BY o.created_at DESC, o.seq DESC LIMIT @limit OFFSET @offset`),
-        countPicks: db.prepare(`SELECT COUNT(*) AS n FROM deal_offers o WHERE ${PICKS_WHERE}`),
+        picks: db.prepare(`${PICKS} ORDER BY o.created_at DESC, o.seq DESC LIMIT @limit OFFSET @offset`),
+        countPicks: db.prepare(`SELECT COUNT(*) AS n FROM (${PICKS}) c`),
         sectionNewest: db.prepare(SECTION_NEWEST),
         upvoted: db.prepare(`SELECT o.*, o.hot_latest AS hot FROM deal_offers o
                              WHERE o.status = 'active' AND o.merged_into IS NULL AND o.hot_latest > 0 ORDER BY o.hot_latest DESC, o.created_at DESC, o.seq DESC LIMIT ?`),

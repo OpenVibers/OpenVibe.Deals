@@ -9,6 +9,7 @@
 const assert = require('assert');
 const { boot, check, done, HOUR } = require('./helpers/boot');
 const { createDealsReadiness } = require('../server/observability');
+const { sourceItem } = require('./helpers/mocks');
 
 const DAY = 24 * HOUR;
 
@@ -127,6 +128,58 @@ const DAY = 24 * HOUR;
         const r = (await createDealsReadiness({ ...t.ctx, listings, jwksUrl: 'http://127.0.0.1:9/jwks' }).run()).checks.sections;
         assert.strictEqual(r.status, 'fail');
         assert.match(r.error, /does not exist/);
+    });
+
+    // The card shows its group's price: every offer whose merged_into chain ends at the pick (reads.group), and only
+    // observations from sources that are not removed (reads latest). "Seen" is judged on exactly that set.
+    const listed = async (title) => (await t.get('/picks')).text.includes(title);
+    // When the price a card shows was observed: the read the card itself uses (reads.latestObservation of reads.group).
+    const shownAt = async (o) => Number((await t.ctx.reads.latestObservation(await t.ctx.reads.groupIds(o.id))).observed_at);
+
+    await check('group-chain: a pick whose only fresh price is two merges deep (A → B → pick C) is listed, as its card shows that price', async () => {
+        await db.prepare('UPDATE deal_offers SET staff_pick = false').run();
+        const a = await t.submit(alice, { url: 'https://a.example/chain-lamp', title: 'Chain lamp A', price: '40.00', currency: 'USD' });
+        const b = await t.submit(alice, { url: 'https://b.example/chain-lamp', title: 'Chain lamp B', price: '41.00', currency: 'USD' });
+        const c = await t.submit(alice, { url: 'https://c.example/chain-lamp', title: 'Chain lamp pick C', price: '42.00', currency: 'USD' });
+        await pick(c.id);
+        t.clock.advance(3.5 * DAY);
+        await observe(a, '39.00');
+        // B is merged into C while it has a member: offers.merge allows it, and A stays merged into B.
+        for (const [dup, into] of [[a, b], [b, c]]) {
+            const r = await t.get(`/mod/offers/${dup.slug}/merge`, { as: t.mod, form: { into: into.slug, reason: 'same lamp' } });
+            assert.strictEqual(r.status, 303, r.text.slice(0, 200));
+        }
+        assert.strictEqual(await shownAt(c), t.clock.now(), 'the card shows A\'s fresh price');
+        assert.ok(await listed('Chain lamp pick C'), 'so the pick is seen');
+        assert.ok((await homePicks() || '').includes('Chain lamp pick C'), 'and the front page agrees');
+        const seenAt = (await t.ctx.listings.picks(25, 0)).find((r) => r.id === c.id).pick_seen_at;
+        assert.strictEqual(seenAt, t.clock.now(), 'pick_seen_at (the cache\'s end) is A\'s observation');
+        assert.strictEqual((await t.ctx.listings.sectionNewest()).picks, t.clock.now(), 'the health line reads the same group');
+    });
+
+    await check('removed-source: a fresh price from a withdrawn Sources item does not keep a pick whose card shows an older one', async () => {
+        await db.prepare('UPDATE deal_offers SET staff_pick = false').run();
+        const url = 'https://www.dealnews.com/withdrawn-grill/1.html';
+        const item = (id, at, removed = null) => sourceItem({ id, title: 'Withdrawn grill pick', url, retrievedAt: at, removed,
+            fields: { staff_pick: true, price: '199.00', currency: 'USD', seller: 'Grill Shop' } });
+        t.sources.put(item('itm_01K5FRESHPICKAAAAAAAAAAAA1', t.clock.now()));
+        await t.ctx.importer.pull();
+        const g = await db.prepare('SELECT * FROM deal_offers WHERE url = ?').get(url);
+        assert.ok(g && g.staff_pick, 'imported as a pick');
+        t.clock.advance(3.5 * DAY);
+        t.sources.put(item('itm_01K5FRESHPICKAAAAAAAAAAAA2', t.clock.now()));
+        await t.ctx.importer.pull();
+        assert.strictEqual(Number((await db.prepare('SELECT COUNT(*) AS n FROM deal_offer_sources WHERE offer_id = ?').get(g.id)).n), 2, 'one offer, two sources');
+        assert.ok(await listed('Withdrawn grill pick'), 'listed while the second item is live');
+        t.sources.put(item('itm_01K5FRESHPICKAAAAAAAAAAAA2', t.clock.now(), { at: new Date(t.clock.now()).toISOString(), reason: 'licence withdrawn' }));
+        await t.ctx.importer.pull();
+        const after = await db.prepare('SELECT status FROM deal_offers WHERE id = ?').get(g.id);
+        assert.strictEqual(after.status, 'active', 'the first item still holds the offer');
+        assert.strictEqual(t.clock.now() - await shownAt(g), 3.5 * DAY, 'the card shows the first item\'s 3.5-day-old price');
+        assert.ok(!(await listed('Withdrawn grill pick')), 'so the pick is not "seen in the last three days"');
+        assert.ok(!(await homePicks() || '').includes('Withdrawn grill pick'), 'nor on the front page');
+        assert.strictEqual(await t.ctx.listings.countPicks(t.clock.now()), 0, 'the count agrees');
+        assert.match((await sections()).error, /Editors' picks: newest seen 3 days ago/, 'and the health line');
     });
 
     await t.close();
