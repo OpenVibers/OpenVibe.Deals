@@ -10,6 +10,8 @@
  *   sources_import  optional  the Sources importer is configured and its last pull succeeded
  *   worker          optional  the last worker tick (expiry, hotness, re-indexing) succeeded
  *   abuse_keys      optional  DEALS_IP_HASH_SECRET is set (otherwise IP hashes reset on restart)
+ *   sections        optional  each front-page section's newest entry is under two days old (the newest pick seen,
+ *                             the newest deal posted); one line per older or empty section, skipped on an empty site
  *
  * Request metrics come from openvibe-shared/metrics in app.js.
  */
@@ -17,7 +19,23 @@ const { createReadiness } = require('openvibe-shared/ready');
 const { jwksClient } = require('openvibe-sdk/auth');
 const { CHARTER_TABLES } = require('./db');
 
-function createDealsReadiness({ store, jwksUrl, outbox, importer, worker, limits, latestPrices = null, valkey = null, release = null, log = console }) {
+/** A section whose newest entry is older than this gets a line on the health page (picks leave the page at 3 days). */
+const SECTION_STALE_MS = 2 * 86_400_000;
+const SECTIONS = [{ key: 'picks', name: 'Editors\' picks', verb: 'seen' }, { key: 'newest', name: 'Just in', verb: 'posted' }];
+const days = (ms) => `${Math.floor(ms / 86_400_000)} day${Math.floor(ms / 86_400_000) === 1 ? '' : 's'}`;
+
+/** The health lines for sections whose newest entry is older than two days, from listings.sectionNewest(). */
+function staleSections(newest, now) {
+    const lines = [];
+    for (const s of SECTIONS) {
+        const at = newest[s.key];
+        if (at == null) lines.push(`${s.name}: nothing to show`);
+        else if (now - at > SECTION_STALE_MS) lines.push(`${s.name}: newest ${s.verb} ${days(now - at)} ago`);
+    }
+    return lines;
+}
+
+function createDealsReadiness({ store, jwksUrl, outbox, importer, worker, limits, latestPrices = null, listings = null, valkey = null, release = null, log = console }) {
     const { db } = store;
     return createReadiness({
         service: 'deals',
@@ -88,8 +106,21 @@ function createDealsReadiness({ store, jwksUrl, outbox, importer, worker, limits
                 name: 'abuse_keys', required: false,
                 check: () => (limits.stableIpHash ? true : 'DEALS_IP_HASH_SECRET unset: IP hashes (vote limits, ring detection) reset on every restart'),
             },
+            {
+                // A failed read fails the check (its error), never reads as "all fresh".
+                name: 'sections', required: false, cacheMs: 60_000,
+                check: async () => {
+                    if (!listings) return { skipped: 'section check not configured' };
+                    const newest = await listings.sectionNewest();
+                    if (newest.newest == null) return { skipped: 'no active deals yet' };
+                    const now = (store.now || Date.now)();
+                    const lines = staleSections(newest, now);
+                    const detail = Object.fromEntries(SECTIONS.map((s) => [s.key, newest[s.key] == null ? null : new Date(newest[s.key]).toISOString()]));
+                    return lines.length ? { ok: false, error: lines.join('; '), detail } : { ok: true, detail };
+                },
+            },
         ],
     });
 }
 
-module.exports = { createDealsReadiness };
+module.exports = { createDealsReadiness, staleSections, SECTION_STALE_MS };

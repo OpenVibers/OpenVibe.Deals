@@ -10,7 +10,7 @@
  *   store    a store's offers, expired ones included and marked
  *   category active offers in one category as their source states it (migration 0007), newest first
  *   ending   active offers whose STATED end falls in a window, soonest first (an unknown end is never assumed)
- *   picks    active offers a source's editors picked (staff_pick), newest first
+ *   picks    active offers a source's editors picked (staff_pick) and seen in the last PICK_SEEN_MS, newest first
  *   upvoted  active offers whose latest hotness is above zero (people voted them up), hottest first
  *   under    active offers whose latest observation states a price at or below a limit in one currency
  */
@@ -71,6 +71,26 @@ function searchRank(words, t) {
     return { sql: `(${terms.join(' + ')})`, params };
 }
 
+const DAY = 86_400_000;
+
+/**
+ * 12-31 (owner, plan follow-up): an editors' pick shows only when it was SEEN in the last three days: its latest
+ * observation, or one of a deal merged into it (the card shows the group's), is newer than that. An older pick is not
+ * shown at all, on the front page or /picks, so the section has fewer cards or none rather than last week's. An offer
+ * whose latest-price projection is not filled yet (made before migration 0018's backfill finished) is asked of its
+ * observations directly, so it is neither dropped nor kept on a guess.
+ */
+const PICK_SEEN_MS = 3 * DAY;
+const seenAfter = (o) => `EXISTS (SELECT 1 FROM deal_offers m WHERE (m.id = ${o}.id OR m.merged_into = ${o}.id) AND CASE WHEN m.latest_price_ready
+    THEN m.latest_observed_at > @seen ELSE EXISTS (SELECT 1 FROM deal_price_observations p WHERE p.offer_id = m.id AND p.observed_at > @seen) END)`;
+const PICKS_WHERE = `o.staff_pick = true AND o.status = 'active' AND o.merged_into IS NULL AND ${seenAfter('o')}`;
+/** When each front-page section's newest entry is from (null: it has none); the health line reads it. */
+const SECTION_NEWEST = `SELECT
+    (SELECT MAX(CASE WHEN m.latest_price_ready THEN m.latest_observed_at ELSE (SELECT MAX(p.observed_at) FROM deal_price_observations p WHERE p.offer_id = m.id) END)
+       FROM deal_offers o JOIN deal_offers m ON m.id = o.id OR m.merged_into = o.id
+      WHERE o.staff_pick = true AND o.status = 'active' AND o.merged_into IS NULL) AS picks,
+    (SELECT MAX(created_at) FROM deal_offers WHERE status = 'active' AND merged_into IS NULL) AS newest`;
+
 /**
  * The newest list's key: "<created_at>.<seq>" of the last row a reader saw. The next page is the rows after it in
  * the list's own order, read from migration 0024's index, instead of every row before it again (OFFSET).
@@ -90,6 +110,7 @@ function parseNewestKey(text) {
  */
 function createListings({ store, countTtlMs = 0 }) {
     const { db } = store;
+    const clock = store.now || Date.now;
     const q = {
         // An offer's latest hotness is on the offer (hot_latest, kept by hotness.js; migration 0010's index matches this order).
         hot: db.prepare(`SELECT o.*, o.hot_latest AS hot FROM deal_offers o
@@ -130,8 +151,9 @@ function createListings({ store, countTtlMs = 0 }) {
         countCategory: db.prepare(`SELECT COUNT(*) AS n FROM deal_offers WHERE category = ? AND status = 'active' AND merged_into IS NULL`),
         ending: db.prepare(`SELECT * FROM deal_offers WHERE status = 'active' AND merged_into IS NULL AND expires_at > ? AND expires_at <= ? ORDER BY expires_at, seq LIMIT ? OFFSET ?`),
         countEnding: db.prepare(`SELECT COUNT(*) AS n FROM deal_offers WHERE status = 'active' AND merged_into IS NULL AND expires_at > ? AND expires_at <= ?`),
-        picks: db.prepare(`SELECT * FROM deal_offers WHERE staff_pick = true AND status = 'active' AND merged_into IS NULL ORDER BY created_at DESC, seq DESC LIMIT ? OFFSET ?`),
-        countPicks: db.prepare(`SELECT COUNT(*) AS n FROM deal_offers WHERE staff_pick = true AND status = 'active' AND merged_into IS NULL`),
+        picks: db.prepare(`SELECT o.* FROM deal_offers o WHERE ${PICKS_WHERE} ORDER BY o.created_at DESC, o.seq DESC LIMIT @limit OFFSET @offset`),
+        countPicks: db.prepare(`SELECT COUNT(*) AS n FROM deal_offers o WHERE ${PICKS_WHERE}`),
+        sectionNewest: db.prepare(SECTION_NEWEST),
         upvoted: db.prepare(`SELECT o.*, o.hot_latest AS hot FROM deal_offers o
                              WHERE o.status = 'active' AND o.merged_into IS NULL AND o.hot_latest > 0 ORDER BY o.hot_latest DESC, o.created_at DESC, o.seq DESC LIMIT ?`),
         // The latest observation of each offer (the one a card shows), when it states a price in this currency at or below the limit.
@@ -189,8 +211,14 @@ function createListings({ store, countTtlMs = 0 }) {
         countCategory: async (category) => Number((await q.countCategory.get(category)).n),
         endingSoon: async (from, to, limit, offset = 0) => await q.ending.all(from, to, limit, offset),
         countEnding: async (from, to) => Number((await q.countEnding.get(from, to)).n),
-        picks: async (limit, offset = 0) => await q.picks.all(limit, offset),
-        countPicks: async () => Number((await q.countPicks.get()).n),
+        /** The picks seen after now - PICK_SEEN_MS (now: the store's clock). */
+        picks: async (limit, offset = 0, now = clock()) => await q.picks.all({ seen: now - PICK_SEEN_MS, limit, offset }),
+        countPicks: async (now = clock()) => Number((await q.countPicks.get({ seen: now - PICK_SEEN_MS })).n),
+        /** { picks, newest }: when the newest pick was seen and the newest deal posted (epoch ms, null when none). */
+        sectionNewest: async () => {
+            const r = await q.sectionNewest.get();
+            return { picks: r.picks == null ? null : Number(r.picks), newest: r.newest == null ? null : Number(r.newest) };
+        },
         upvoted: async (limit) => await q.upvoted.all(limit),
         under: async (max, currency, observedAfter, limit) => {
             const query = (await q.pricePending.get()).pending ? q.underOld : q.under;
@@ -204,4 +232,4 @@ function createListings({ store, countTtlMs = 0 }) {
 /** "Best Buy" → "best-buy", "Target.com" → "target-com": a seller's address under /at/ (and a category's under /c/). */
 const sellerSlug = (name) => String(name || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
 
-module.exports = { createListings, sellerSlug, newestKey, parseNewestKey };
+module.exports = { createListings, sellerSlug, newestKey, parseNewestKey, PICK_SEEN_MS };

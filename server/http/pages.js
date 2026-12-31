@@ -8,7 +8,7 @@ const showcase = require('openvibe-shared/showcase');
  *                                shops and crowdfunding, then how it works and questions (render/home.js)
  *   GET  /hot                    hot deals (hot@1 snapshots)          GET /new    newest deals
  *   GET  /ending                 deals whose stated end is in the next 7 days, soonest first
- *   GET  /picks                  deals a source's editors picked      GET /c, /c/:category   deals by category
+ *   GET  /picks                  editors' picks seen in 3 days        GET /c, /c/:category   deals by category
  *   GET  /d/:slug                an offer: latest observation "as of", freshness, price history,
  *                                sources, votes, discussion (…/:slug.json: the same facts as data)
  *   POST /d/:slug/vote           value=up|down|remove                 POST /d/:slug/observe
@@ -157,9 +157,10 @@ function createPages(ctx) {
         ending: { path: '/ending', heading: 'Deals ending soon', intro: 'Deals whose source states an end in the next seven days, soonest first. A deal with no stated end is never listed here.',
             description: 'Deals whose source states an end in the next seven days, soonest first. Price and observation time are shown when available.',
             count: async () => await listings.countEnding(store.now(), store.now() + 7 * DAY), rows: async (n, off) => await listings.endingSoon(store.now(), store.now() + 7 * DAY, n, off), empty: 'No deal states an end in the next seven days.' },
-        picks: { path: '/picks', heading: 'Editors\' picks', intro: 'Deals a source\'s editors marked as their picks (DealNews\' staff picks), newest first.',
-            description: 'Deals picked by DealNews\' editors, newest first, each with its price and the time it was seen.',
-            count: async () => await listings.countPicks(), rows: async (n, off) => await listings.picks(n, off), empty: 'No picks right now.' },
+        // Only picks seen in the last three days (listings PICK_SEEN_MS): fewer, or none, rather than old ones.
+        picks: { path: '/picks', heading: 'Editors\' picks', intro: 'Deals a source\'s editors marked as their picks (DealNews\' staff picks), seen in the last three days, newest first.',
+            description: 'Deals picked by DealNews\' editors and seen in the last three days, newest first, each with its price and the time it was seen.',
+            count: async () => await listings.countPicks(store.now()), rows: async (n, off) => await listings.picks(n, off, store.now()), empty: 'No pick was seen in the last three days.' },
     };
 
     async function listPage(kind, page = 1) {
@@ -201,7 +202,7 @@ function createPages(ctx) {
         // skips only the picks and hot ones (a new deal that ends this week belongs there too). The candidates' cards are
         // read in parallel, then dealt out in that order.
         const [pickRows, upRows, newRows, endRows, underRows] = await Promise.all([
-            listings.picks(HOME_CARDS * 2, 0), listings.upvoted(HOME_CARDS * 2), listings.newest(HOME_CARDS * 3, 0),
+            listings.picks(HOME_CARDS * 2, 0, now), listings.upvoted(HOME_CARDS * 2), listings.newest(HOME_CARDS * 3, 0),
             listings.endingSoon(now, now + 7 * DAY, HOME_CARDS * 2, 0), listings.under(UNDER.amount, UNDER.currency, fresh, HOME_CARDS * 4),
         ]);
         const candidates = [];
