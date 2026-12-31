@@ -66,7 +66,7 @@ gauges to `telemetry_samples` every minute and on stop, and deletes rows older t
 | Route | What it is |
 |---|---|
 | `GET /` | the front page (`server/render/home.js`): a search, the site's numbers (active deals, shops, prices seen in 24 hours, ending this week, categories, crowdfunding campaigns), then editors' picks, hot (voted up), just in, ending soon, under $20 (a fresh stated price), categories, shops and crowdfunding, how it works and questions (FAQPage JSON-LD). A deal shows once; a section with nothing to show is left out. `/?page=N` moved to `/hot?page=N` (301). |
-| `GET /hot`, `GET /new`, `GET /ending`, `GET /picks` | hot deals (latest `hot@1` snapshots), newest deals, deals whose stated end is in the next 7 days (soonest first) and a source's editors' picks; each card shows the latest price **as of** its time with a fresh/stale badge |
+| `GET /hot`, `GET /new`, `GET /ending`, `GET /picks` | hot deals (latest `hot@1` snapshots), newest deals, deals whose stated end is in the next 7 days (soonest first) and a source's editors' picks seen in the last three days (an older pick is not listed, here or on the front page; `test/fresh-picks.test.js`); each card shows the latest price **as of** its time with a fresh/stale badge |
 | `GET /c`, `GET /c/:category` | deals by category, as each deal's source names it (DealNews' `dealnews:category`, Sources feed@3; migration 0007) |
 | `GET /d/:slug` | an offer: latest observation "as of", freshness, stated end (or "not stated"), votes and hotness with the formula, description (safe Markdown), AI/import disclosure, **price history table** (every observation, newest first, with its source), sources, merged listings, discussion. Forms: vote, report what the page says now, report a problem, mark expired (submitter), moderation. `…/:slug.json` is the same facts as data. A merged listing answers 301 to its canonical offer; a disabled one 410. |
 | `GET /p/:slug` | a product: **price comparison** across its offers, each with its own latest observation and time (`.json` too) |
@@ -327,7 +327,12 @@ extension-facing exclusion.
 
 Only pages shown to anonymous visitors are `public, max-age=60` (freshness labels are computed at
 render time, so the cache stays short); signed-in views, forms, API responses, errors and 410s are
-`private, no-store`. Pages vary on `Cookie` and `Authorization`.
+`private, no-store`. Pages vary on `Cookie` and `Authorization`. A front page or `/picks` page showing an
+editors' pick is good only until its first pick's three days end: the shared front-page build
+(`DEALS_HOME_TTL_MS`) is not reused, fresh or stale, past then, and `max-age` plus `stale-while-revalidate` stop
+there too (`test/home-cache.test.js`, `test/fresh-picks.test.js`). At `DEALS_HOME_TTL_MS=0` nothing is reused, but a
+reader that joins a build already running still gets a new one when that build's pick ended before the reader came
+(`test/ttl-cache.test.js`).
 
 ## Depends on
 
@@ -532,6 +537,11 @@ Once a day a rotating sample of up to 100 completed offers and sources is compar
 to the original observation lookup; a discrepancy is logged and shown in the
 optional `latest_prices` check on `/api/ready` and `/readyz`. This is a drift check,
 not a change to a recorded price. The old query remains an independent oracle.
+
+The optional `sections` check on `/api/ready` names each front-page section whose newest entry is
+older than two days (the newest editors' pick seen, the newest deal posted), or that has nothing to
+show. Like every optional check it leaves the service ready (200) and reads `degraded`; a failed read
+fails the check, and a site with no active deal skips it.
 
 Synthetic regression and upgrade benchmark:
 ```sh

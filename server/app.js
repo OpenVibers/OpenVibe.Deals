@@ -220,7 +220,7 @@ async function createApp(opts = {}) {
     app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'openvibe-deals', version: VERSION }));
     // GET /release.json (ADR-016) and POST /release-metrics: open tabs' update reports into /metrics.
     release.mount(app, { registry: metrics.registry });
-    const readiness = createDealsReadiness({ store, jwksUrl, outbox, importer, worker, limits, latestPrices, release: release.release, valkey: ctx.valkey, log });
+    const readiness = createDealsReadiness({ store, jwksUrl, outbox, importer, worker, limits, latestPrices, listings, release: release.release, valkey: ctx.valkey, log });
     app.get(['/api/ready', '/readyz'], readiness.handler);
 
     // GET /<key>.txt — the IndexNow key file (only when a key is configured; it serves itself).
