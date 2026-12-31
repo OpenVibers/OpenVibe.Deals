@@ -19,6 +19,7 @@ const { ago, when, priceText } = require('./views');
 const { remindLink } = require('./remind');
 const { campaignCard } = require('../http/crowdfunding');
 const { pickBlock, foldBlock } = require('./short');
+const { underAmount } = require('../domain/listings');
 const { viewAttr, viewCount } = require('./view-ref');
 
 const count = (n) => Number(n).toLocaleString('en-US');
@@ -137,8 +138,7 @@ function homePage(d, urls) {
 
     const shopLinks = d.sellers.slice(0, 18).map((x) => ({ label: x.seller, href: `/at/${x.slug}`, n: x.count }));
     const catLinks = d.categories.slice(0, 24).map((x) => ({ label: x.category, href: `/c/${x.slug}`, n: x.count }));
-    let under = null;
-    try { under = d.underLimit ? new Intl.NumberFormat('en-US', { style: 'currency', currency: d.underLimit.currency, maximumFractionDigits: 0 }).format(d.underLimit.amount) : null; } catch { under = null; }
+    const under = d.underLimit ? underAmount(d.underLimit) : null;
 
     const dealPanes = [
         { id: 'd-picks', label: 'Picks', html: section({ id: 'hm-picks', title: 'Editors\' picks', lede: 'Deals DealNews\' editors picked, seen in the last three days, newest first.', more: { href: '/picks', label: 'All picks' }, body: cards(d.picks, urls) }) },

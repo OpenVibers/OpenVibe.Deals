@@ -67,7 +67,12 @@ const DAY = 24 * HOUR;
     });
 
     await check('the health line: none while fresh; one line per section older than two days; an empty site skips', async () => {
-        await t.submit(alice, { url: 'https://shop.example/mug', title: 'Just posted mug', price: '8.00', currency: 'USD' });
+        const mug = await t.submit(alice, { url: 'https://shop.example/mug', title: 'Just posted mug', price: '8.00', currency: 'USD' });
+        // The check covers every front-page section, each on its own clock (test/every-front-page-section-has-its-own-health-line.test.js):
+        // give Hot right now and Ending soon an entry too, so "none while fresh" still means all of them.
+        const up = await t.get(`/d/${mug.slug}/vote`, { as: bob, form: { value: 'up' } });
+        assert.ok([200, 303].includes(up.status), `vote ${up.status}: ${up.text.slice(0, 200)}`);
+        await db.prepare('UPDATE deal_offers SET expires_at = ? WHERE id = ?').run(t.clock.now() + 3 * DAY, mug.id);
         const ok = await sections();
         assert.strictEqual(ok.status, 'ok', JSON.stringify(ok));
         assert.strictEqual((await t.get('/api/ready')).json().checks.sections.status, 'ok', 'the app runs the check');
