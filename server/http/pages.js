@@ -931,6 +931,12 @@ function createPages(ctx) {
 
     // ── feeds (never viewer-dependent) ──────────────────────
 
+    // A browser extension calling /feed.json (its Origin is a *-extension:// scheme). DealNews' feed terms
+    // forbid their feed's content inside a browser extension (server/domain/source-policy.js), so such a
+    // caller is served without any offer a source policy hides from extensions, as in server/http/api.js.
+    const EXTENSION_ORIGIN = /^(chrome|moz|safari-web|safari|ms-browser|devtools)-extension:\/\//i;
+    const fromExtension = (req) => EXTENSION_ORIGIN.test(String(req.get('origin') || ''));
+
     async function feedItems() {
         const offers = await listings.newest(50, 0);
         const pageViews = await publication.offerViews(offers);
@@ -943,7 +949,7 @@ function createPages(ctx) {
                 id: `tag:openvibe.deals,2026:offer/${o.id}`, url: publication.abs(publication.offerPath(o)), title: o.title,
                 summary: `${via ? `${via}. ` : ''}${price}${v.root.seller ? ` at ${v.root.seller}` : v.store ? ` at ${v.store.name || v.store.domain}` : ''}.${o.description ? ` ${o.description.slice(0, 300)}` : ''}`,
                 tags: via ? [via] : undefined,
-                published: o.created_at, updated: Math.max(o.updated_at, v.latest ? v.latest.observed_at : 0), decision: v.decision,
+                published: o.created_at, updated: Math.max(o.updated_at, v.latest ? v.latest.observed_at : 0), decision: v.decision, extensionExcluded: v.extensionExcluded,
             };
         });
     }
@@ -966,7 +972,12 @@ function createPages(ctx) {
     router.get('/feed.xml', async (req, res) => sendDealFeed(req, res, 'rss'));
     router.get('/feed.atom', async (req, res) => sendDealFeed(req, res, 'atom'));
     router.get('/atom.xml', async (req, res) => sendDealFeed(req, res, 'atom'));
-    router.get('/feed.json', async (_req, res) => res.type('application/feed+json').set('Cache-Control', cache.htmlHeaders({ maxAge: 300 })).send(JSON.stringify(seo.jsonFeed({ ...channel(), feedUrl: publication.abs('/feed.json') }, await feedItems()))));
+    router.get('/feed.json', async (req, res) => {
+        const items = await feedItems();
+        const visible = fromExtension(req) ? items.filter((i) => !i.extensionExcluded) : items;
+        return res.type('application/feed+json').set('Cache-Control', cache.htmlHeaders({ maxAge: 300 })).vary('Origin')
+            .send(JSON.stringify(seo.jsonFeed({ ...channel(), feedUrl: publication.abs('/feed.json') }, visible)));
+    });
 
     // The public pages the agent layer's Markdown twins (server/agent-pages.js) render with the same builders.
     const publicViews = {
