@@ -18,6 +18,7 @@
 const { tokens } = require('./values');
 const { UNDER_OLD, UNDER_LATEST, UNDER_NEWEST_OLD, UNDER_NEWEST_LATEST, PENDING_OFFERS } = require('./latest-prices');
 const { ttlCache } = require('../http/ttl-cache');
+const { POLICIES } = require('./source-policy');
 
 /** Search bounds: a search runs a LIKE scan per word, so a caller cannot grow the work without limit. */
 const SEARCH_QUERY_MAX = 100;   // characters kept from the raw query
@@ -162,6 +163,9 @@ function parseNewestKey(text) {
     return Number.isSafeInteger(createdAt) && Number.isSafeInteger(seq) ? { createdAt, seq } : null;
 }
 
+/** The source keys whose policy keeps their content out of a browser extension, as the JSON list SQL reads. */
+const NO_EXTENSION_KEYS = JSON.stringify(Object.keys(POLICIES).filter((k) => POLICIES[k].noExtension));
+
 /**
  * countTtlMs: how long the active count that decorates a page ("N deals") is remembered (config.countTtlMs; 0 = every
  * read counts). One count runs at a time and its readers share it; a count that failed is not remembered, so a reader
@@ -177,6 +181,17 @@ function createListings({ store, countTtlMs = 0 }) {
         newest: db.prepare(`SELECT o.* FROM deal_offers o WHERE o.status = 'active' AND o.merged_into IS NULL ORDER BY o.created_at DESC, o.seq DESC LIMIT ? OFFSET ?`),
         newestAfter: db.prepare(`SELECT o.* FROM deal_offers o WHERE o.status = 'active' AND o.merged_into IS NULL AND (o.created_at, o.seq) < (?, ?)
                                  ORDER BY o.created_at DESC, o.seq DESC LIMIT ?`),
+        // The newest list without a group any of whose sources forbids browser extensions (source-policy.js noExtension,
+        // DealNews): barred walks each such source's offer up its merged_into chain to the canonical offer, so the
+        // LIMIT counts only offers the one feed may carry and a run of newer DealNews imports cannot push them out.
+        newestExtensionSafe: db.prepare(`WITH RECURSIVE barred(id) AS (
+                                             SELECT s.offer_id FROM deal_offer_sources s
+                                              WHERE s.source_key IN (SELECT value FROM jsonb_array_elements_text(?::jsonb))
+                                             UNION
+                                             SELECT o.merged_into FROM deal_offers o JOIN barred b ON o.id = b.id WHERE o.merged_into IS NOT NULL)
+                                         SELECT o.* FROM deal_offers o WHERE o.status = 'active' AND o.merged_into IS NULL
+                                            AND NOT EXISTS (SELECT 1 FROM barred b WHERE b.id = o.id)
+                                          ORDER BY o.created_at DESC, o.seq DESC LIMIT ? OFFSET ?`),
         countActive: db.prepare("SELECT COUNT(*) AS n FROM deal_offers WHERE status = 'active' AND merged_into IS NULL"),
         byStore: db.prepare(`SELECT * FROM deal_offers WHERE store_id = ? AND merged_into IS NULL AND status <> 'disabled' ORDER BY status = 'active' DESC, created_at DESC LIMIT ? OFFSET ?`),
         countStore: db.prepare(`SELECT COUNT(*) AS n FROM deal_offers WHERE store_id = ? AND merged_into IS NULL AND status <> 'disabled'`),
@@ -249,6 +264,8 @@ function createListings({ store, countTtlMs = 0 }) {
     return {
         hot: async (limit, offset) => await q.hot.all(limit, offset),
         newest: async (limit, offset) => await q.newest.all(limit, offset),
+        /** The newest canonical offers none of whose sources forbids its content in a browser extension. */
+        newestExtensionSafe: async (limit, offset) => await q.newestExtensionSafe.all(NO_EXTENSION_KEYS, limit, offset),
         /** The rows after `after` (parseNewestKey) in the newest order. */
         newestAfter: async (after, limit) => await q.newestAfter.all(after.createdAt, after.seq, limit),
         countActive: async () => (await activeCount()).n,

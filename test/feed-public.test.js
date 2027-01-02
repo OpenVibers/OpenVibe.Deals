@@ -105,6 +105,68 @@ const { normaliseItem } = require('openvibe-shared/feed-source');
         assert.strictEqual(again.status, 304);
     });
 
+    // A DealNews import is auto-approved by the import checks (config importReview: dealnews-daily, dealnews.com), so
+    // only its source's terms keep it out of the feed; these are all newer than every deal above.
+    let barredSeq = 0;
+    const dealnews = async (n) => {
+        for (let i = 0; i < n; i++) {
+            barredSeq++;
+            t.sources.put(sourceItem({
+                id: `itm_01K5FEEDBAR${String(barredSeq).padStart(15, '0')}`, retrievedAt: t.clock.now(),
+                sourceKey: 'dealnews-daily', kind: 'article', title: `DealNews pick ${barredSeq}`,
+                url: `https://www.dealnews.com/pick-${barredSeq}/1.html`, fields: { price: '19.00', currency: 'USD' },
+            }));
+        }
+        // One pull reads a page of 100 items here; a page more per hundred brings them all.
+        for (let p = 0; p <= Math.floor(n / 100); p++) await t.ctx.importer.pull();
+        const last = await byUrl(`https://www.dealnews.com/pick-${barredSeq}/1.html`);
+        assert.ok(last, 'the DealNews deals were imported');
+        assert.strictEqual(last.review_state, 'auto_approved', 'the import checks passed them, as in production');
+    };
+    const titles = async (q = '') => {
+        const r = await t.get(`/api/v1/feed/public${q}`);
+        assert.strictEqual(r.status, 200, r.text.slice(0, 300));
+        return r.json().items.map((i) => i.title);
+    };
+
+    await check('feed-public::four-excluded-before-lamp: DealNews deals are left out before the LIMIT, so limit=1 still reaches the lamp', async () => {
+        t.clock.advance(t.HOUR);
+        await dealnews(1);
+        // Newer than the lamp: one new DealNews deal, the import pending review and the TV (three left out).
+        assert.deepStrictEqual(await titles('?limit=1'), ['Reading lamp'], 'three left out → the lamp');
+        t.clock.advance(t.HOUR);
+        await dealnews(1);
+        // Four left out: the old reader read READ_PAGES pages of one row, all of them left out, and answered [].
+        assert.deepStrictEqual(await titles('?limit=1'), ['Reading lamp'], 'four left out → still the lamp');
+        assert.deepStrictEqual(await titles('?limit=2'), ['Reading lamp', 'Espresso machine']);
+    });
+
+    await check('200 newer auto-approved DealNews deals do not empty the default list (README: the newest eligible deals)', async () => {
+        t.clock.advance(t.HOUR);
+        await dealnews(200 - barredSeq);
+        const r = await t.get('/api/v1/feed/public');
+        assert.strictEqual(r.status, 200, r.text.slice(0, 300));
+        assert.deepStrictEqual(r.json().items.map((i) => i.title), ['Reading lamp', 'Espresso machine'],
+            'both eligible deals, past the 200 newer DealNews ones');
+        assert.ok(!r.text.includes('DealNews pick') && !r.text.includes('dealnews.com'));
+        assert.deepStrictEqual(await titles('?limit=1'), ['Reading lamp']);
+        assert.deepStrictEqual(await titles('?limit=100'), ['Reading lamp', 'Espresso machine']);
+    });
+
+    await check('a deal with a DealNews listing merged into it is left out in SQL as on its view', async () => {
+        t.clock.advance(t.HOUR);
+        const bob = t.network.addUser('bob');
+        const fan = await t.submit(bob, { url: 'https://shop.example/desk-fan', title: 'Desk fan', price: '30.00', currency: 'GBP' });
+        assert.deepStrictEqual(await titles('?limit=1'), ['Desk fan'], 'a person\'s own deal rides the feed');
+        t.clock.advance(t.HOUR);
+        await dealnews(1);
+        const dn = await byUrl(`https://www.dealnews.com/pick-${barredSeq}/1.html`);
+        const merged = await t.get(`/mod/offers/${dn.slug}/merge`, { as: t.mod, form: { into: fan.id, reason: 'same fan' } });
+        assert.strictEqual(merged.status, 303, merged.text.slice(0, 300));
+        assert.deepStrictEqual(await titles('?limit=1'), ['Reading lamp'], 'the group now holds a DealNews source');
+        assert.deepStrictEqual(await titles(), ['Reading lamp', 'Espresso machine']);
+    });
+
     await t.close();
     done();
 })().catch((err) => { console.error(err); process.exitCode = 1; });
