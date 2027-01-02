@@ -179,6 +179,16 @@ const { signDelivery, signDeliveryHeaders } = require('openvibe-sdk/events');
         assert.deepStrictEqual(normal.json().offer.attribution, { text: 'DealNews', url: 'https://www.dealnews.com/' });
     });
 
+    await check('feed.json leaves DealNews deals out for a browser extension origin and keeps them for ordinary callers', async () => {
+        const ext = { headers: { origin: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop' } };
+        const extFeed = await t.get('/feed.json', ext);
+        assert.strictEqual(extFeed.status, 200);
+        assert.ok(!extFeed.text.includes('dealnews.com') && !extFeed.text.includes('Deal via DealNews'), 'the extension feed omits the DealNews deal');
+        assert.ok(extFeed.text.includes('Espresso machine'), 'deals a source policy allows stay in the extension feed');
+        assert.match(extFeed.headers.get('vary') || '', /Origin/i, 'the public cache is told the feed varies by origin');
+        assert.match((await t.get('/feed.json')).text, /Deal via DealNews/, 'an ordinary caller still gets the DealNews deal');
+    });
+
     await check('a deal feed\'s stated price, retailer and end date (Sources feed@2): on the offer; the retailer never names the aggregator\'s store', async () => {
         const link = 'https://www.dealnews.com/products/Vosser/Air-Mattress/508347.html?iref=rss';
         const ends = t.clock.now() + 30 * 86400000;
