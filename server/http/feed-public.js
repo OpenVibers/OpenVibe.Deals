@@ -7,9 +7,12 @@
  *
  * Only what everyone may see, newest first: the canonical offers listings.newest gives (active; never merged or
  * disabled) whose text a person or the import checks passed (view-ref.js offerCounted: an import still pending review
- * may hold the adult terms the checks refuse, so the network feed does not show it before Deals does). The rows are
- * read in pages of the limit Network asks (1-100, 50 by default, the shared module's); a page that held offers
- * still pending review reads the next one, at most READ_PAGES pages, so a run of imports cannot empty the list.
+ * may hold the adult terms the checks refuse, so the network feed does not show it before Deals does). An offer a
+ * source forbids in a browser extension (extensionExcluded, e.g. DealNews) is left out too: Network puts this list
+ * in the one OpenVibe feed an extension may show, and the shared module carries no flag that would keep it out
+ * there. The rows are read in pages of the limit Network asks (1-100, 50 by default, the shared module's); a page
+ * that held offers still pending review reads the next one, at most READ_PAGES pages, so a run of imports cannot
+ * empty the list.
  *
  * Each row is the offer as Network already keys it: type offer, id the canonical offer id — the id Network's
  * /api/v1/offers reader and the deals.offer.* events use — so the readers update one card, never two; view_ref is
@@ -26,7 +29,7 @@ const READ_PAGES = 4;
 /** One offer view → the row the shared module reads, or null for an offer that is not for everyone. */
 function feedRow(publication, v) {
     const ref = viewRef(v.root);
-    if (!ref || v.root.status !== 'active') return null;
+    if (!ref || v.root.status !== 'active' || v.extensionExcluded) return null;
     const dto = publication.offerDto(v);
     const text = String(dto.ai_summary || dto.description || '').trim();
     const via = v.attribution ? `Deal via ${v.attribution.text}.` : '';

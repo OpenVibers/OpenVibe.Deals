@@ -2,8 +2,9 @@
 /**
  * The site's own list for the one feed (plan feed coverage v2; the draft #538 carried over): GET /api/v1/feed/public
  * serves the newest public deals through openvibe-shared/feed-source, which Network's site-feeds reader polls on
- * every open site. Only what everyone may see (active, reviewed or not needing review, not disabled), newest first,
- * a link and the stated picture each, keyed as Network already keys a deal (offer:<id>), paged by ?limit.
+ * every open site. Only what everyone may see (active, reviewed or not needing review, not disabled, and not a deal
+ * a source forbids in a browser extension), newest first, a link and the stated picture each, keyed as Network
+ * already keys a deal (offer:<id>), paged by ?limit.
  */
 const assert = require('assert');
 const { boot, check, done } = require('./helpers/boot');
@@ -57,9 +58,9 @@ const { normaliseItem } = require('openvibe-shared/feed-source');
         const body = r.json();
         assert.strictEqual(body.site, 'deals');
         assert.strictEqual(body.site_name, 'Deals');
-        assert.deepStrictEqual(body.items.map((i) => i.title), ['TCL 65 inch TV for $398', 'Reading lamp', 'Espresso machine'],
-            'newest first; the import pending review and the disabled deal are left out');
-        assert.ok(!r.text.includes('Unchecked import') && !r.text.includes('Disabled kettle'));
+        assert.deepStrictEqual(body.items.map((i) => i.title), ['Reading lamp', 'Espresso machine'],
+            'newest first; the import pending review, the disabled deal and the extension-excluded DealNews deal are left out');
+        assert.ok(!r.text.includes('Unchecked import') && !r.text.includes('Disabled kettle') && !r.text.includes('TCL 65 inch TV'));
         for (const item of body.items) {
             assert.deepStrictEqual(normaliseItem(item, { origin: 'https://openvibe.deals' }), item, 'each item is what Network takes, whole');
             assert.strictEqual(item.type, 'offer');
@@ -80,16 +81,23 @@ const { normaliseItem } = require('openvibe-shared/feed-source');
         const l = items.find((i) => i.title === 'Reading lamp');
         assert.strictEqual(l.id, lamp.id);
         assert.ok(!('picture' in l), 'a deal that stated no picture gets none made up');
-        const d = items.find((i) => i.id === tv.id);
-        assert.ok(/^Deal via DealNews\./.test(d.text || ''), `the source its terms name is attributed: ${d.text}`);
+    });
+
+    await check('feed/public leaves out a deal whose source forbids browser extensions, so the one feed never shows it in one', async () => {
+        const r = await t.get('/api/v1/feed/public');
+        assert.strictEqual(r.status, 200, r.text.slice(0, 300));
+        const items = r.json().items;
+        assert.ok(!items.some((i) => i.id === tv.id), 'the DealNews deal is not in the public feed');
+        assert.ok(!r.text.includes('Deal via DealNews') && !r.text.includes('dealnews.com'), 'no DealNews deal rides the feed an extension may show');
+        assert.deepStrictEqual(items.map((i) => i.title), ['Reading lamp', 'Espresso machine'], 'deals a source allows still ride the feed');
     });
 
     await check('?limit pages the list from the newest; an ETag answers 304', async () => {
         const one = await t.get('/api/v1/feed/public?limit=1');
-        assert.deepStrictEqual(one.json().items.map((i) => i.title), ['TCL 65 inch TV for $398'],
+        assert.deepStrictEqual(one.json().items.map((i) => i.title), ['Reading lamp'],
             'limit 1 is the newest public deal, past the newer ones that are not public');
         const two = await t.get('/api/v1/feed/public?limit=2');
-        assert.deepStrictEqual(two.json().items.map((i) => i.title), ['TCL 65 inch TV for $398', 'Reading lamp']);
+        assert.deepStrictEqual(two.json().items.map((i) => i.title), ['Reading lamp', 'Espresso machine']);
         const r = await t.get('/api/v1/feed/public');
         const etag = r.headers.get('etag');
         assert.ok(etag, 'an ETag rides the list (Network re-reads it every pass)');
