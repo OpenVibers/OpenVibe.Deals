@@ -217,6 +217,10 @@ function createPublication({ config, store, reads, catalog }) {
             latest_observation: v.latest ? observationDto(v.latest) : null,
             freshness: v.freshness,
             attribution: v.attribution || null,
+            // Stated in the JSON itself, not only filtered by Origin: a republishing reader that sends
+            // no Origin (Network's feed collector polls this list server-side) cannot be filtered by
+            // Origin, so it leaves extension_excluded offers out itself.
+            extension_excluded: Boolean(v.extensionExcluded),
             observations: v.observations.map(observationDto),
             // Lowest, highest and the change since first seen, in the latest price's currency only (never converted).
             price_trend: trendDto(v.trend),
