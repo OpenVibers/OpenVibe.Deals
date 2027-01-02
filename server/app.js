@@ -40,6 +40,7 @@ const { createListings } = require('./domain/listings');
 const { createImporter } = require('./domain/source-items');
 const { createPages, GlossaryUnavailable } = require('./http/pages');
 const { createApi } = require('./http/api');
+const { mountFeedPublic } = require('./http/feed-public');
 const { createDealFill } = require('./domain/deal-fill');
 const { createFind } = require('./clients/find');
 const { createDiscoveryRoutes } = require('./http/discovery');
@@ -294,7 +295,11 @@ async function createApp(opts = {}) {
         if (timer.unref) timer.unref();
         app.locals.sharingTimer = timer;
     }
-    app.use('/api/v1', rateLimit({ windowMs: 60_000, max: 240, standardHeaders: true, legacyHeaders: false }), createApi(ctx));
+    const apiLimit = rateLimit({ windowMs: 60_000, max: 240, standardHeaders: true, legacyHeaders: false });
+    // GET /api/v1/feed/public: the newest public deals for the one feed (openvibe-shared/feed-source), which Network's
+    // site-feeds reader polls on every open site. Under the API's limit, before its router (which 404s what it does not know).
+    mountFeedPublic(app, ctx, apiLimit);
+    app.use('/api/v1', apiLimit, createApi(ctx));
 
     // ── Discovery, public pages ─────────────────────────────
     app.use(createDiscoveryRoutes(ctx));
