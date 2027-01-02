@@ -5,7 +5,7 @@
  * coverage v2; carried over from the unfinished draft #538). Network's site-feeds.js reads that address on every open
  * site, Deals among them, and answered 404 here until now.
  *
- * Only what everyone may see, newest first: the canonical offers listings.newest gives (active; never merged or
+ * Only what everyone may see, newest first: the canonical offers listings.newestForExtension gives (active; never merged or
  * disabled) whose text a person or the import checks passed (view-ref.js offerCounted: an import still pending review
  * may hold the adult terms the checks refuse, so the network feed does not show it before Deals does). The rows are
  * read in pages of the limit Network asks (1-100, 50 by default, the shared module's); a page that held offers
@@ -22,7 +22,9 @@
  * sends: Network polls with no Origin, stores what it gets and serves the stored feed to extension callers too, so
  * origin-filtering here could not keep DealNews deals out of that stored feed. Deals pages and the API still carry
  * such a deal (with attribution) to everyone allowed to see it there; this list, made only for Network to store,
- * does not.
+ * does not. Those offers are left out in the query itself (listings.newestForExtension), before the page is cut:
+ * filtered only after the read, READ_PAGES pages of newer DealNews deals used every read and the list came back
+ * empty while older eligible deals waited behind them. The row check in feedRow stays as the second guard.
  */
 const { createFeedSource, FEED_PATH } = require('openvibe-shared/feed-source');
 const { viewRef } = require('../render/view-ref');
@@ -49,7 +51,7 @@ function createFeedList({ listings, publication }) {
     return async ({ limit }) => {
         const rows = [];
         for (let page = 0; page < READ_PAGES && rows.length < limit; page++) {
-            const offers = await listings.newest(limit, page * limit);
+            const offers = await listings.newestForExtension(limit, page * limit);
             const views = await publication.offerViews(offers);
             for (const v of views) {
                 const row = feedRow(publication, v);
