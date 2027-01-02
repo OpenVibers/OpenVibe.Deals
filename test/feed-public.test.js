@@ -115,6 +115,51 @@ const { normaliseItem } = require('openvibe-shared/feed-source');
         assert.strictEqual(again.status, 304);
     });
 
+    await check('four excluded before lamp: an extension still gets the lamp at limit=1, an ordinary caller the newest deal', async () => {
+        // Newer than everything above: a person's desk chair with a reviewed DealNews import merged into it (its group
+        // carries the DealNews source), then three more reviewed DealNews deals. An extension's newest list is now
+        // DN3, DN2, DN1, the chair, the pending import, the TV, then the lamp: four DealNews deals (and one group)
+        // before the lamp, more than READ_PAGES one-row reads could pass when they were filtered after the read.
+        t.clock.advance(t.HOUR);
+        const bob = t.network.addUser('bob');
+        const chair = await t.submit(bob, { url: 'https://shop.example/desk-chair', title: 'Desk chair', price: '89.00', currency: 'GBP' });
+        t.clock.advance(t.HOUR);
+        const member = await imported('itm_01K5FEEDPUB0000000000000B0', {
+            sourceKey: 'dealnews-daily', kind: 'article', title: 'Desk chair for $99',
+            url: 'https://www.dealnews.com/desk-chair/5.html', fields: { price: '99.00', currency: 'USD' },
+        });
+        await reviewed(member);
+        const merged = await t.get(`/mod/offers/${member.slug}/merge`, { as: t.mod, form: { into: chair.slug, reason: 'same chair' } });
+        assert.strictEqual(merged.status, 303, merged.text.slice(0, 300));
+        const newer = [];
+        for (const n of [1, 2, 3]) {
+            t.clock.advance(t.HOUR);
+            const o = await imported(`itm_01K5FEEDPUB0000000000000B${n}`, {
+                sourceKey: 'dealnews-daily', kind: 'article', title: `DealNews deal ${n} for $${n}0`,
+                url: `https://www.dealnews.com/deal-${n}/${n}.html`, fields: { price: `${n}0.00`, currency: 'USD' },
+            });
+            await reviewed(o);
+            newer.push(o);
+        }
+        const ext = { headers: { origin: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop' } };
+        const one = await t.get('/api/v1/feed/public?limit=1', ext);
+        assert.strictEqual(one.status, 200, one.text.slice(0, 300));
+        assert.deepStrictEqual(one.json().items.map((i) => i.title), ['Reading lamp'],
+            'the DealNews deals are left out before the page is cut, so they do not use up the reads');
+        const all = await t.get('/api/v1/feed/public', ext);
+        assert.deepStrictEqual(all.json().items.map((i) => i.title), ['Reading lamp', 'Espresso machine'],
+            'a deal whose merge group holds a DealNews source is left out too');
+        assert.ok(!all.text.includes('DealNews') && !all.text.includes('Desk chair'));
+        const moz = await t.get('/api/v1/feed/public?limit=1', { headers: { origin: 'moz-extension://abcdefghijklmnopabcdefghijklmnop' } });
+        assert.deepStrictEqual(moz.json().items.map((i) => i.title), ['Reading lamp']);
+        const web = await t.get('/api/v1/feed/public?limit=1', { headers: { origin: 'https://example.com' } });
+        assert.deepStrictEqual(web.json().items.map((i) => i.id), [newer[2].id], 'an ordinary caller still gets the newest deal');
+        const plain = await t.get('/api/v1/feed/public');
+        assert.deepStrictEqual(plain.json().items.map((i) => i.title),
+            ['DealNews deal 3 for $30', 'DealNews deal 2 for $20', 'DealNews deal 1 for $10', 'Desk chair', 'TCL 65 inch TV for $398', 'Reading lamp', 'Espresso machine'],
+            'nothing changes for a caller that is not an extension');
+    });
+
     await t.close();
     done();
 })().catch((err) => { console.error(err); process.exitCode = 1; });

@@ -13,7 +13,10 @@
  *
  * A caller whose Origin is a browser extension gets the same filter as the API (api.js): an offer a source
  * policy hides from extensions (DealNews) is left out and the next public offer fills its place, so an extension
- * calling this address directly sees no more than it sees through /api/v1/offers.
+ * calling this address directly sees no more than it sees through /api/v1/offers. Those offers are left out in the
+ * query itself (listings.newestForExtension), before the page is cut: filtered only after the read, a run of
+ * READ_PAGES DealNews deals used every read and an extension asking for one deal got none. The row check below
+ * stays as the second guard.
  *
  * Each row is the offer as Network already keys it: type offer, id the canonical offer id — the id Network's
  * /api/v1/offers reader and the deals.offer.* events use — so the readers update one card, never two; view_ref is
@@ -45,10 +48,11 @@ function feedRow(publication, v, { excludeExtension = false } = {}) {
 
 /** list({ limit }) for createFeedSource: the newest public offers, at most limit of them. */
 function createFeedList({ listings, publication, excludeExtension = false }) {
+    const read = excludeExtension ? listings.newestForExtension : listings.newest;
     return async ({ limit }) => {
         const rows = [];
         for (let page = 0; page < READ_PAGES && rows.length < limit; page++) {
-            const offers = await listings.newest(limit, page * limit);
+            const offers = await read(limit, page * limit);
             const views = await publication.offerViews(offers);
             for (const v of views) {
                 const row = feedRow(publication, v, { excludeExtension });

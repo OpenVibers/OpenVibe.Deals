@@ -18,6 +18,7 @@
 const { tokens } = require('./values');
 const { UNDER_OLD, UNDER_LATEST, UNDER_NEWEST_OLD, UNDER_NEWEST_LATEST, PENDING_OFFERS } = require('./latest-prices');
 const { ttlCache } = require('../http/ttl-cache');
+const { EXTENSION_EXCLUDED_KEYS } = require('./source-policy');
 
 /** Search bounds: a search runs a LIKE scan per word, so a caller cannot grow the work without limit. */
 const SEARCH_QUERY_MAX = 100;   // characters kept from the raw query
@@ -175,6 +176,15 @@ function createListings({ store, countTtlMs = 0 }) {
         hot: db.prepare(`SELECT o.*, o.hot_latest AS hot FROM deal_offers o
                          WHERE o.status = 'active' AND o.merged_into IS NULL ORDER BY COALESCE(o.hot_latest, 0) DESC, o.created_at DESC, o.seq DESC LIMIT ? OFFSET ?`),
         newest: db.prepare(`SELECT o.* FROM deal_offers o WHERE o.status = 'active' AND o.merged_into IS NULL ORDER BY o.created_at DESC, o.seq DESC LIMIT ? OFFSET ?`),
+        // newest without any group a source policy hides from browser extensions (hidesFromExtension: a source row of
+        // the offer or of an offer merged into it, at any depth, as reads.group walks it), left out before LIMIT/OFFSET
+        // so a page of hidden offers cannot stand in front of the first one an extension may see.
+        newestForExtension: db.prepare(`SELECT o.* FROM deal_offers o WHERE o.status = 'active' AND o.merged_into IS NULL
+                                 AND NOT EXISTS (
+                                     WITH RECURSIVE g(id, depth) AS (SELECT o.id, 0 UNION SELECT m.id, g.depth + 1 FROM deal_offers m JOIN g ON m.merged_into = g.id WHERE g.depth < 50)
+                                     SELECT 1 FROM g JOIN deal_offer_sources s ON s.offer_id = g.id
+                                      WHERE s.source_key IN (SELECT value FROM jsonb_array_elements_text(?::jsonb)))
+                                 ORDER BY o.created_at DESC, o.seq DESC LIMIT ? OFFSET ?`),
         newestAfter: db.prepare(`SELECT o.* FROM deal_offers o WHERE o.status = 'active' AND o.merged_into IS NULL AND (o.created_at, o.seq) < (?, ?)
                                  ORDER BY o.created_at DESC, o.seq DESC LIMIT ?`),
         countActive: db.prepare("SELECT COUNT(*) AS n FROM deal_offers WHERE status = 'active' AND merged_into IS NULL"),
@@ -249,6 +259,8 @@ function createListings({ store, countTtlMs = 0 }) {
     return {
         hot: async (limit, offset) => await q.hot.all(limit, offset),
         newest: async (limit, offset) => await q.newest.all(limit, offset),
+        /** newest as a browser extension may read it: no offer whose group a source policy hides from extensions. */
+        newestForExtension: async (limit, offset) => await q.newestForExtension.all(JSON.stringify(EXTENSION_EXCLUDED_KEYS), limit, offset),
         /** The rows after `after` (parseNewestKey) in the newest order. */
         newestAfter: async (after, limit) => await q.newestAfter.all(after.createdAt, after.seq, limit),
         countActive: async () => (await activeCount()).n,
