@@ -339,7 +339,7 @@ reader that joins a build already running still gets a new one when that build's
 
 - **PostgreSQL 18 and Valkey 9** (OpenVibe.Host `roles/data/`, ADR-035): every read and write is async through
   `openvibe-sdk/db`; Valkey holds the per-actor limit counters (optional: without `VALKEY_URL` they count per process).
-- **Packages** (pinned release tarballs): `openvibe-publishing` v1.20.0 (seo gate, JSON-LD, feeds,
+- **Packages** (pinned release tarballs): `openvibe-publishing` v1.22.0 (seo gate, JSON-LD, feeds,
   sitemaps, index-hooks, discussion, ssr, and the shared ingest/publication chassis — the Sources
   client, change cursor and pull loop, signed event consumer, common normalisers, and the publication
   glue Deals' indexing uses), `openvibe-contracts` v0.97.0, `openvibe-shared` v4.33.0
@@ -512,7 +512,7 @@ Part of the [OpenVibe network](https://openvibe.network). Built in the open by [
 - openvibe-contracts: v0.527.0
 - openvibe-sdk: v0.274.0
 - openvibe-shared: v4.608.0
-- openvibe-publishing: v1.20.0
+- openvibe-publishing: v1.22.0
 <!-- versions:end -->
 
 
