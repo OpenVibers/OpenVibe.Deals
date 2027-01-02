@@ -97,6 +97,23 @@ const { normaliseItem } = require('openvibe-shared/feed-source');
         assert.strictEqual(again.status, 304);
     });
 
+    // A run of imports still pending review, newer than every public deal, must not empty the feed: six of them
+    // are six one-row pages at limit=1, past any bounded read-ahead that skips pages of pending imports.
+    for (let i = 1; i <= 6; i++) {
+        await imported(`itm_01K5FEEDPUB0000000000000B${i}`, { title: `Pending import ${i}`, url: `https://gadgets.example/pending-${i}` });
+        t.clock.advance(t.HOUR);
+    }
+
+    await check('a run of pending imports longer than the read-ahead cannot empty the feed', async () => {
+        const one = await t.get('/api/v1/feed/public?limit=1');
+        assert.strictEqual(one.status, 200, one.text.slice(0, 300));
+        assert.deepStrictEqual(one.json().items.map((i) => i.title), ['TCL 65 inch TV for $398'],
+            'the newest public deal still answers, past every pending import');
+        const all = (await t.get('/api/v1/feed/public')).json().items;
+        assert.deepStrictEqual(all.map((i) => i.title), ['TCL 65 inch TV for $398', 'Reading lamp', 'Espresso machine'],
+            'no pending import is shown, and no public deal is lost behind them');
+    });
+
     await t.close();
     done();
 })().catch((err) => { console.error(err); process.exitCode = 1; });
