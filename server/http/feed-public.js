@@ -17,16 +17,22 @@
  * one the listing stated (none when it stated none; none is ever made up), the time its first posting. A source whose
  * terms require attribution (DealNews) is named in the text, as /feed.xml does. No price: a feed item has no
  * "as of" time to show it with, and a price here is never shown without one.
+ *
+ * A source whose terms forbid its content inside a browser extension never enters this list, whatever the caller
+ * sends: Network polls with no Origin, stores what it gets and serves the stored feed to extension callers too, so
+ * origin-filtering here could not keep DealNews deals out of that stored feed. Deals pages and the API still carry
+ * such a deal (with attribution) to everyone allowed to see it there; this list, made only for Network to store,
+ * does not.
  */
 const { createFeedSource, FEED_PATH } = require('openvibe-shared/feed-source');
 const { viewRef } = require('../render/view-ref');
 
 const READ_PAGES = 4;
 
-/** One offer view → the row the shared module reads, or null for an offer that is not for everyone. */
+/** One offer view → the row the shared module reads, or null for an offer that is not for everyone, or not for a list Network stores and serves inside extensions. */
 function feedRow(publication, v) {
     const ref = viewRef(v.root);
-    if (!ref || v.root.status !== 'active') return null;
+    if (!ref || v.root.status !== 'active' || v.extensionExcluded) return null;
     const dto = publication.offerDto(v);
     const text = String(dto.ai_summary || dto.description || '').trim();
     const via = v.attribution ? `Deal via ${v.attribution.text}.` : '';
