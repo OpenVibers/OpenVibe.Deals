@@ -177,6 +177,11 @@ function createListings({ store, countTtlMs = 0 }) {
         newest: db.prepare(`SELECT o.* FROM deal_offers o WHERE o.status = 'active' AND o.merged_into IS NULL ORDER BY o.created_at DESC, o.seq DESC LIMIT ? OFFSET ?`),
         newestAfter: db.prepare(`SELECT o.* FROM deal_offers o WHERE o.status = 'active' AND o.merged_into IS NULL AND (o.created_at, o.seq) < (?, ?)
                                  ORDER BY o.created_at DESC, o.seq DESC LIMIT ?`),
+        // The newest offers everyone may see: the review states view-ref.js counts as passed, so an offer still
+        // pending review never takes a place in this list (a public feed reading newest() could be emptied by them).
+        newestPublic: db.prepare(`SELECT o.* FROM deal_offers o WHERE o.status = 'active' AND o.merged_into IS NULL
+                                 AND o.review_state IN ('not_required', 'reviewed', 'auto_approved')
+                                 ORDER BY o.created_at DESC, o.seq DESC LIMIT ? OFFSET ?`),
         countActive: db.prepare("SELECT COUNT(*) AS n FROM deal_offers WHERE status = 'active' AND merged_into IS NULL"),
         byStore: db.prepare(`SELECT * FROM deal_offers WHERE store_id = ? AND merged_into IS NULL AND status <> 'disabled' ORDER BY status = 'active' DESC, created_at DESC LIMIT ? OFFSET ?`),
         countStore: db.prepare(`SELECT COUNT(*) AS n FROM deal_offers WHERE store_id = ? AND merged_into IS NULL AND status <> 'disabled'`),
@@ -251,6 +256,7 @@ function createListings({ store, countTtlMs = 0 }) {
         newest: async (limit, offset) => await q.newest.all(limit, offset),
         /** The rows after `after` (parseNewestKey) in the newest order. */
         newestAfter: async (after, limit) => await q.newestAfter.all(after.createdAt, after.seq, limit),
+        newestPublic: async (limit, offset) => await q.newestPublic.all(limit, offset),
         countActive: async () => (await activeCount()).n,
         byStore: async (storeId, limit, offset) => await q.byStore.all(storeId, limit, offset),
         countStore: async (storeId) => (await q.countStore.get(storeId)).n,
