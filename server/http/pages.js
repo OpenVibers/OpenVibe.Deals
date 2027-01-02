@@ -931,6 +931,13 @@ function createPages(ctx) {
 
     // ── feeds (never viewer-dependent) ──────────────────────
 
+    // A browser extension fetching a feed (its Origin is a *-extension:// scheme) gets the same
+    // exclusion the API serves (http/api.js): DealNews' feed terms forbid their content inside a
+    // browser extension, so an offer a source policy hides from extensions is left out of the
+    // XML feeds for such a caller. The body then differs by Origin, so sendFeed varies on it.
+    const EXTENSION_ORIGIN = /^(chrome|moz|safari-web|safari|ms-browser|devtools)-extension:\/\//i;
+    const fromExtension = (req) => EXTENSION_ORIGIN.test(String((req.get && req.get('origin')) || (req.headers && req.headers.origin) || ''));
+
     async function feedItems() {
         const offers = await listings.newest(50, 0);
         const pageViews = await publication.offerViews(offers);
@@ -943,20 +950,21 @@ function createPages(ctx) {
                 id: `tag:openvibe.deals,2026:offer/${o.id}`, url: publication.abs(publication.offerPath(o)), title: o.title,
                 summary: `${via ? `${via}. ` : ''}${price}${v.root.seller ? ` at ${v.root.seller}` : v.store ? ` at ${v.store.name || v.store.domain}` : ''}.${o.description ? ` ${o.description.slice(0, 300)}` : ''}`,
                 tags: via ? [via] : undefined,
-                published: o.created_at, updated: Math.max(o.updated_at, v.latest ? v.latest.observed_at : 0), decision: v.decision,
+                published: o.created_at, updated: Math.max(o.updated_at, v.latest ? v.latest.observed_at : 0), decision: v.decision, extensionExcluded: v.extensionExcluded,
             };
         });
     }
     const channel = () => ({ title: 'OpenVibe.Deals — new deals', link: publication.abs('/new'), description: 'New deals, each with its source and the time its price was observed.', language: 'en' });
     const sendFeed = (req, res, type, xml) => {
         const etag = `"${crypto.createHash('sha256').update(xml).digest('hex').slice(0, 32)}"`;
-        res.type(type).set('Cache-Control', 'public, max-age=300').set('ETag', etag);
+        res.type(type).set('Cache-Control', 'public, max-age=300').set('ETag', etag).vary('Origin');
         const inm = req.headers && req.headers['if-none-match'];
         if (inm && String(inm).split(',').some((t) => t.trim() === etag || t.trim() === `W/${etag}`)) return res.status(304).end();
         return res.send(xml);
     };
     async function sendDealFeed(req, res, format) {
-        const items = (await feedItems()).filter((i) => i.decision.listable).slice(0, 50).map((i) => ({
+        const extension = fromExtension(req);
+        const items = (await feedItems()).filter((i) => i.decision.listable && !(extension && i.extensionExcluded)).slice(0, 50).map((i) => ({
             title: i.title, link: i.url, guid: i.id, description: i.summary, author: 'OpenVibe.Deals', published: i.published, updated: i.updated,
         }));
         const self = format === 'rss' ? publication.abs('/feed.xml') : publication.abs('/feed.atom');
