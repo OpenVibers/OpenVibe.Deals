@@ -956,13 +956,14 @@ function createPages(ctx) {
     const channel = () => ({ title: 'OpenVibe.Deals — new deals', link: publication.abs('/new'), description: 'New deals, each with its source and the time its price was observed.', language: 'en' });
     const sendFeed = (req, res, type, xml) => {
         const etag = `"${crypto.createHash('sha256').update(xml).digest('hex').slice(0, 32)}"`;
-        res.type(type).set('Cache-Control', 'public, max-age=300').set('ETag', etag);
+        res.type(type).set('Cache-Control', 'public, max-age=300').set('ETag', etag).vary('Origin');
         const inm = req.headers && req.headers['if-none-match'];
         if (inm && String(inm).split(',').some((t) => t.trim() === etag || t.trim() === `W/${etag}`)) return res.status(304).end();
         return res.send(xml);
     };
     async function sendDealFeed(req, res, format) {
-        const items = (await feedItems()).filter((i) => i.decision.listable).slice(0, 50).map((i) => ({
+        const extension = fromExtension(req);
+        const items = (await feedItems()).filter((i) => i.decision.listable && !(extension && i.extensionExcluded)).slice(0, 50).map((i) => ({
             title: i.title, link: i.url, guid: i.id, description: i.summary, author: 'OpenVibe.Deals', published: i.published, updated: i.updated,
         }));
         const self = format === 'rss' ? publication.abs('/feed.xml') : publication.abs('/feed.atom');
