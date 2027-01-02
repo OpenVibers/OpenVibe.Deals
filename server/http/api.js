@@ -261,4 +261,4 @@ function createApi(ctx) {
     return router;
 }
 
-module.exports = { createApi };
+module.exports = { createApi, fromExtension };

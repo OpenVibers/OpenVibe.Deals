@@ -84,6 +84,24 @@ const { normaliseItem } = require('openvibe-shared/feed-source');
         assert.ok(/^Deal via DealNews\./.test(d.text || ''), `the source its terms name is attributed: ${d.text}`);
     });
 
+    await check('a browser extension calling feed/public gets no DealNews deal, an ordinary caller still does', async () => {
+        const ext = { headers: { origin: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop' } };
+        const fromExt = await t.get('/api/v1/feed/public', ext);
+        assert.strictEqual(fromExt.status, 200, fromExt.text.slice(0, 300));
+        assert.deepStrictEqual(fromExt.json().items.map((i) => i.title), ['Reading lamp', 'Espresso machine'],
+            'the DealNews deal a source policy hides from extensions is left out, as in api.js');
+        assert.ok(!fromExt.text.includes('DealNews'), 'no DealNews content reaches the extension');
+        const first = await t.get('/api/v1/feed/public?limit=1', ext);
+        assert.deepStrictEqual(first.json().items.map((i) => i.title), ['Reading lamp'],
+            'a filtered-out deal does not consume the limit: the next public deal fills the place');
+        const moz = await t.get('/api/v1/feed/public', { headers: { origin: 'moz-extension://abcdefghijklmnopabcdefghijklmnop' } });
+        assert.ok(!moz.text.includes('TCL 65 inch TV'), 'a moz-extension caller is an extension too');
+        const web = await t.get('/api/v1/feed/public', { headers: { origin: 'https://example.com' } });
+        assert.strictEqual(web.json().items[0].title, 'TCL 65 inch TV for $398', 'an ordinary web caller still gets it');
+        const plain = await t.get('/api/v1/feed/public');
+        assert.strictEqual(plain.json().items[0].title, 'TCL 65 inch TV for $398', 'a caller with no Origin still gets it');
+    });
+
     await check('?limit pages the list from the newest; an ETag answers 304', async () => {
         const one = await t.get('/api/v1/feed/public?limit=1');
         assert.deepStrictEqual(one.json().items.map((i) => i.title), ['TCL 65 inch TV for $398'],
