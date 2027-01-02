@@ -54,4 +54,7 @@ function hidesFromExtension(sources) {
     return (sources || []).some((s) => excludesExtension(s && s.source_key));
 }
 
-module.exports = { POLICIES, policyFor, keepsLinksVerbatim, excludesExtension, attributionOf, hidesFromExtension };
+/** The `source_key`s whose content must not reach a browser extension (for a listing that leaves them out in SQL). */
+const EXTENSION_EXCLUDED_KEYS = Object.freeze(Object.keys(POLICIES).filter(excludesExtension));
+
+module.exports = { POLICIES, policyFor, keepsLinksVerbatim, excludesExtension, attributionOf, hidesFromExtension, EXTENSION_EXCLUDED_KEYS };

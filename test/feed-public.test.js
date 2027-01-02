@@ -2,8 +2,10 @@
 /**
  * The site's own list for the one feed (plan feed coverage v2; the draft #538 carried over): GET /api/v1/feed/public
  * serves the newest public deals through openvibe-shared/feed-source, which Network's site-feeds reader polls on
- * every open site. Only what everyone may see (active, reviewed or not needing review, not disabled), newest first,
- * a link and the stated picture each, keyed as Network already keys a deal (offer:<id>), paged by ?limit.
+ * every open site. Only what everyone may see (active, reviewed or not needing review, not disabled) and what may
+ * be stored and served inside a browser extension (no DealNews deals: Network polls with no Origin and stores the
+ * list), newest first, a link and the stated picture each, keyed as Network already keys a deal (offer:<id>),
+ * paged by ?limit.
  */
 const assert = require('assert');
 const { boot, check, done } = require('./helpers/boot');
@@ -57,7 +59,7 @@ const { normaliseItem } = require('openvibe-shared/feed-source');
         const body = r.json();
         assert.strictEqual(body.site, 'deals');
         assert.strictEqual(body.site_name, 'Deals');
-        assert.deepStrictEqual(body.items.map((i) => i.title), ['TCL 65 inch TV for $398', 'Reading lamp', 'Espresso machine'],
+        assert.deepStrictEqual(body.items.map((i) => i.title), ['Reading lamp', 'Espresso machine'],
             'newest first; the import pending review and the disabled deal are left out');
         assert.ok(!r.text.includes('Unchecked import') && !r.text.includes('Disabled kettle'));
         for (const item of body.items) {
@@ -70,6 +72,21 @@ const { normaliseItem } = require('openvibe-shared/feed-source');
         }
     });
 
+    await check('feed/public leaves DealNews deals out for the no-Origin caller Network polls, so the stored OpenVibe feed never holds them for extension readers', async () => {
+        // Network's site-feeds reader calls with no Origin and stores what it gets, then serves the stored feed
+        // to extension callers too. Filtering by the caller's Origin cannot help here: Deals leaves a deal a
+        // source policy hides from extensions out of this list altogether, whatever the caller sends.
+        const plain = await t.get('/api/v1/feed/public');
+        assert.strictEqual(plain.status, 200, plain.text.slice(0, 300));
+        assert.ok(!plain.json().items.some((i) => i.id === tv.id) && !plain.text.includes('Deal via DealNews'),
+            'the no-Origin poll gets no DealNews deal to store');
+        assert.deepStrictEqual(plain.json().items.map((i) => i.title), ['Reading lamp', 'Espresso machine'],
+            'deals a source policy allows stay in the list Network stores');
+        const ext = await t.get('/api/v1/feed/public', { headers: { origin: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop' } });
+        assert.deepStrictEqual(ext.json().items.map((i) => i.title), ['Reading lamp', 'Espresso machine'],
+            'an extension caller gets the same DealNews-free list');
+    });
+
     await check('an item is keyed, linked and pictured as the deal itself', async () => {
         const items = (await t.get('/api/v1/feed/public')).json().items;
         const e = items.find((i) => i.title === 'Espresso machine');
@@ -80,16 +97,15 @@ const { normaliseItem } = require('openvibe-shared/feed-source');
         const l = items.find((i) => i.title === 'Reading lamp');
         assert.strictEqual(l.id, lamp.id);
         assert.ok(!('picture' in l), 'a deal that stated no picture gets none made up');
-        const d = items.find((i) => i.id === tv.id);
-        assert.ok(/^Deal via DealNews\./.test(d.text || ''), `the source its terms name is attributed: ${d.text}`);
+        assert.ok(!items.some((i) => i.id === tv.id), 'the DealNews deal is not in the list Network stores (attribution stays on its Deals page and API reads)');
     });
 
     await check('?limit pages the list from the newest; an ETag answers 304', async () => {
         const one = await t.get('/api/v1/feed/public?limit=1');
-        assert.deepStrictEqual(one.json().items.map((i) => i.title), ['TCL 65 inch TV for $398'],
-            'limit 1 is the newest public deal, past the newer ones that are not public');
+        assert.deepStrictEqual(one.json().items.map((i) => i.title), ['Reading lamp'],
+            'limit 1 is the newest allowed deal, past the newer ones that are not public or not for this feed');
         const two = await t.get('/api/v1/feed/public?limit=2');
-        assert.deepStrictEqual(two.json().items.map((i) => i.title), ['TCL 65 inch TV for $398', 'Reading lamp']);
+        assert.deepStrictEqual(two.json().items.map((i) => i.title), ['Reading lamp', 'Espresso machine']);
         const r = await t.get('/api/v1/feed/public');
         const etag = r.headers.get('etag');
         assert.ok(etag, 'an ETag rides the list (Network re-reads it every pass)');
@@ -107,11 +123,59 @@ const { normaliseItem } = require('openvibe-shared/feed-source');
     await check('a run of pending imports longer than the read-ahead cannot empty the feed', async () => {
         const one = await t.get('/api/v1/feed/public?limit=1');
         assert.strictEqual(one.status, 200, one.text.slice(0, 300));
-        assert.deepStrictEqual(one.json().items.map((i) => i.title), ['TCL 65 inch TV for $398'],
+        assert.deepStrictEqual(one.json().items.map((i) => i.title), ['Reading lamp'],
             'the newest public deal still answers, past every pending import');
         const all = (await t.get('/api/v1/feed/public')).json().items;
-        assert.deepStrictEqual(all.map((i) => i.title), ['TCL 65 inch TV for $398', 'Reading lamp', 'Espresso machine'],
+        assert.deepStrictEqual(all.map((i) => i.title), ['Reading lamp', 'Espresso machine'],
             'no pending import is shown, and no public deal is lost behind them');
+    });
+
+    await check('excluded-before-page: 200 newer DealNews deals and a DealNews-merged group never push the eligible deals off the list', async () => {
+        // Newer than everything above: a person's desk chair with a reviewed DealNews import merged into it (its group
+        // carries the DealNews source, so only the group walk finds it), then 200 DealNews imports the import checks
+        // auto-approve. Filtered only after the read, READ_PAGES pages of 50 were all DealNews and the no-Origin poll
+        // Network stores came back empty; they are left out in the query now, before LIMIT/OFFSET, for every caller.
+        t.clock.advance(t.HOUR);
+        const bob = t.network.addUser('bob');
+        const chair = await t.submit(bob, { url: 'https://shop.example/desk-chair', title: 'Desk chair', price: '89.00', currency: 'GBP' });
+        t.clock.advance(t.HOUR);
+        const member = await imported('itm_01K5FEEDPUB0000000000000B0', {
+            sourceKey: 'dealnews-daily', kind: 'article', title: 'Desk chair for $99',
+            url: 'https://www.dealnews.com/desk-chair/5.html', fields: { price: '99.00', currency: 'USD' },
+        });
+        await reviewed(member);
+        const merged = await t.get(`/mod/offers/${member.slug}/merge`, { as: t.mod, form: { into: chair.slug, reason: 'same chair' } });
+        assert.strictEqual(merged.status, 303, merged.text.slice(0, 300));
+        t.clock.advance(t.HOUR);
+        for (let n = 0; n < 200; n++) {
+            t.sources.put(sourceItem({
+                id: `itm_01K5FEEDPUBDN000000000${String(n).padStart(4, '0')}`, retrievedAt: t.clock.now(),
+                sourceKey: 'dealnews-daily', kind: 'article', title: `DealNews deal ${n} for $10`,
+                url: `https://www.dealnews.com/deal-${n}/9.html`, fields: { price: '10.00', currency: 'USD' },
+            }));
+        }
+        // One pull reads a bounded number of pages; pull until nothing new arrives (at most a few passes).
+        for (let pass = 0; pass < 5 && (await t.ctx.importer.pull()).items > 0; pass++);
+        const dn = await t.ctx.store.db.prepare(`SELECT COUNT(*) AS n FROM deal_offers WHERE url LIKE 'https://www.dealnews.com/deal-%'
+                                                   AND status = 'active' AND review_state = 'auto_approved'`).get();
+        assert.strictEqual(Number(dn.n), 200, 'the 200 DealNews imports are active and auto-approved');
+
+        const expected = ['Reading lamp', 'Espresso machine'];
+        const plain = await t.get('/api/v1/feed/public?limit=50');
+        assert.strictEqual(plain.status, 200, plain.text.slice(0, 300));
+        assert.deepStrictEqual(plain.json().items.map((i) => i.title), expected,
+            'the no-Origin poll Network stores still gets both eligible deals behind 200 newer DealNews ones');
+        assert.ok(!plain.text.includes('DealNews') && !plain.text.includes('Desk chair'), 'no DealNews deal and no DealNews-merged group');
+        const ext = await t.get('/api/v1/feed/public?limit=50', { headers: { origin: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop' } });
+        assert.deepStrictEqual(ext.json().items.map((i) => i.title), expected, 'an extension caller gets the same list');
+        assert.deepStrictEqual((await t.get('/api/v1/feed/public?limit=1')).json().items.map((i) => i.title), ['Reading lamp'],
+            'limit=1 is the lamp, not an empty list');
+        assert.deepStrictEqual((await t.get('/api/v1/feed/public?limit=2')).json().items.map((i) => i.title), expected);
+
+        const one = await t.ctx.store.db.prepare("SELECT id FROM deal_offers WHERE url = 'https://www.dealnews.com/deal-199/9.html'").get();
+        await t.ctx.store.db.prepare("UPDATE deal_offers SET status = 'disabled' WHERE id = ?").run(one.id);
+        assert.deepStrictEqual((await t.get('/api/v1/feed/public?limit=50')).json().items.map((i) => i.title), expected,
+            '199 newer DealNews deals: still both');
     });
 
     await t.close();
