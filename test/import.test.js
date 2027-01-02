@@ -189,6 +189,21 @@ const { signDelivery, signDeliveryHeaders } = require('openvibe-sdk/events');
         assert.match((await t.get('/feed.json')).text, /Deal via DealNews/, 'an ordinary caller still gets the DealNews deal');
     });
 
+    await check('a reader with no Origin is told which offers a source policy keeps out of browser extensions', async () => {
+        // Network's feed reader (server/feed/sources.js dealOffers) polls GET /api/v1/offers with no
+        // Origin, so Deals cannot filter for it by Origin as it does a browser extension. The JSON
+        // itself must say which offers may not be republished inside one, or DealNews deals slip
+        // into a feed an extension can show.
+        const list = (await t.get('/api/v1/offers?sort=new')).json().offers;
+        const dealnews = list.find((o) => o.title.startsWith('Acme espresso machine'));
+        assert.ok(dealnews, 'the DealNews offer is in the list a no-Origin reader gets');
+        assert.strictEqual(dealnews.extension_excluded, true, 'its source policy states it may not reach a browser extension');
+        const espresso = list.find((o) => o.title === 'Espresso machine');
+        assert.ok(espresso, 'an ordinary offer is in the same list');
+        assert.strictEqual(espresso.extension_excluded, false, 'an offer no policy hides is not flagged');
+        assert.strictEqual((await t.offerJson(dealnews.slug)).extension_excluded, true, 'the single-offer JSON states it too');
+    });
+
     await check('a deal feed\'s stated price, retailer and end date (Sources feed@2): on the offer; the retailer never names the aggregator\'s store', async () => {
         const link = 'https://www.dealnews.com/products/Vosser/Air-Mattress/508347.html?iref=rss';
         const ends = t.clock.now() + 30 * 86400000;
